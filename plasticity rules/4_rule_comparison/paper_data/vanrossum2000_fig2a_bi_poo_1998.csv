@@ -1,0 +1,45 @@
+# Bi & Poo (1998) data as plotted in van Rossum, Bi & Turrigiano (2000), Fig. 2a.
+# Digitized for this folder from the paper's 300-ppi figure (axis ticks calibrated on
+# 10/100/1000 pA and -50/0/50/100 %). Reading accuracy about +-2 % on the y axis and
+# +-3 % of the value on the (log) x axis. Overlapping circles were separated by eye.
+# protocol: potentiation (open circles, pre before post) or depression (filled circles),
+# 60 pairings each. initial_epsc_pa: initial EPSC amplitude; change_percent: relative change.
+protocol,initial_epsc_pa,change_percent
+potentiation,30.3,82.1
+potentiation,35.9,92.5
+potentiation,41.4,98.7
+potentiation,32.5,32.0
+potentiation,76.8,28.6
+potentiation,91.3,20.4
+potentiation,100.0,74.0
+potentiation,107.3,69.6
+potentiation,101.8,47.7
+potentiation,131.5,1.1
+potentiation,139.3,87.1
+potentiation,142.2,54.6
+potentiation,213.0,19.1
+potentiation,232.2,33.3
+potentiation,478.1,30.8
+potentiation,638.6,18.9
+potentiation,937.0,-6.2
+potentiation,1070.0,2.0
+potentiation,1116.0,22.4
+potentiation,1566.0,-1.8
+potentiation,2304.0,7.6
+potentiation,2537.0,9.2
+depression,30.1,-22.2
+depression,38.3,-4.7
+depression,40.9,-4.7
+depression,45.1,-35.2
+depression,80.5,-13.4
+depression,94.2,-30.2
+depression,150.6,-15.2
+depression,178.9,-21.2
+depression,244.6,-13.7
+depression,261.1,-23.7
+depression,271.5,-34.7
+depression,371.3,-16.4
+depression,404.6,-9.3
+depression,754.7,-2.4
+depression,859.8,-31.0
+depression,937.0,-16.2

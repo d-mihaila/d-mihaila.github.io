@@ -1,0 +1,271 @@
+\documentclass[10pt]{article}
+\usepackage[a4paper,margin=2cm]{geometry}
+\usepackage{amsmath,amssymb,booktabs,xcolor}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\newcommand{\blue}[1]{\textcolor{blue}{#1}}   % scaled for the size of the weight change (Figure 5b)
+\newcommand{\red}[1]{\textcolor{red}{#1}}     % scaled for speed (x10, x100)
+\newcommand{\Dt}{\Delta t}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+\setlength{\tabcolsep}{4.5pt}
+
+\begin{document}
+
+\section*{Part 5: the three plasticity rules, as run}
+
+Each rule appears three times: (i) as run, in black; (ii) with the parameters that were scaled for the
+\emph{size} of the weight change in \blue{blue} (Figure 5b); (iii) with the parameters that were scaled for
+\emph{speed} in \red{red}. Equations that do not change in (ii) or (iii) are not repeated.
+Weights $w$ in $\mu$S, times in ms; $\Dt = t_\text{post} - t_\text{pre}$.
+
+% =====================================================================================================
+\section*{0. Shared: the pairing kernel and the two target weights}
+
+\textbf{STDP kernel and pairing} (van Rossum and G\"utig):
+\begin{equation}
+K(\Dt) = e^{-|\Dt|/\tau}, \qquad \tau = 20\ \text{ms}.
+\end{equation}
+Nearest-spike pairing (``restricted''): a pre and a post spike form a pair only if no other spike of either
+neuron lies between them. Only existing synapses change (trained $w > 0$); the others stay 0.
+
+\textbf{w$^*$}, the mean weight an input spike meets. With $r_i = \nu_\text{in}\,\langle x_i\rangle$ the mean rate
+of input $i$ ($\nu_\text{in} = 25$ Hz, $\langle x_i\rangle$ = pixel $i$ averaged over the 10\,000 test images) and
+$m_{ij} = 1$ if the trained synapse $i \to j$ exists ($w_{ij} > 0$), else 0:
+\begin{equation}
+w^* = \frac{\sum_{ij} w_{ij}\, r_i\, m_{ij}}{\sum_{ij} r_i\, m_{ij}} .
+\end{equation}
+
+\textbf{w$_\text{info}$}, the weight at which a firing cell's mean input in one gamma cycle just fires it:
+\begin{align}
+\bar N &= \Dt_\gamma\, R\, f, \qquad R = \sum_i r_i, \qquad
+f = \frac{1}{|A|}\sum_{j\in A} \frac{\sum_i r_i\, m_{ij}}{R}, \\
+n_{\Dt_\gamma}\!\left(w_\text{info}\right) &= \bar N
+\quad\Longrightarrow\quad w_\text{info} \approx \frac{G}{\Dt_\gamma\, R\, f},
+\qquad \frac{w_\text{info}}{w^*_A} = \frac{G}{\bar D}, \quad \bar D = w^*_A\, \bar N .
+\end{align}
+$A$: the E cells that fire in the frozen network ($> 1$ Hz); $\Dt_\gamma = 14.4$ ms: one PING gamma cycle (the median
+time between I bursts); $w^*_A$: $w^*$ over the cells in $A$. $n_{\Dt}(w)$ is the fewest input spikes of weight $w$,
+spread evenly over $\Dt$, that fire the E cell from rest:
+\begin{equation}
+C\,\frac{dV}{dt} = -g_L\,(V - E_L) - g(t)\,(V - E_\text{exc}), \qquad
+\frac{dg}{dt} = -\frac{g}{\tau_\text{AMPA}} + w \sum_{k=1}^{n} \delta(t - t_k),
+\end{equation}
+fired if $V \ge \theta$; $C = 1$ nF, $g_L = 0.05\ \mu$S, $E_L = -65$ mV, $\theta = -50$ mV, $E_\text{exc} = 0$ mV,
+$\tau_\text{AMPA} = 2$ ms. For small $w$, $n_{\Dt}(w)\, w \approx G$, the total conductance that fires the cell.
+
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+ & PING & COBA \\
+\midrule
+$w^*$ ($\mu$S) & 0.03525 & 0.02393 \\
+$R$ (Hz) & 2597 & 2597 \\
+$f$ & 0.880 & 0.209 \\
+$|A|$ (of 1024) & 933 & 312 \\
+$\bar N$ (spikes per cycle) & 32.92 & 7.81 \\
+$G$ ($\mu$S) & 0.200 & 0.200 \\
+$\bar D / G$ & 6.19 & 1.00 \\
+$w_\text{info}$ ($\mu$S) & 0.00607 \;(0.17\,$w^*$) & 0.02556 \;(1.07\,$w^*$) \\
+\bottomrule
+\end{tabular}
+\end{center}
+The target of a run is $w_t \in \{w^*,\, w_\text{info}\}$.
+
+% =====================================================================================================
+\section*{1. van Rossum, Bi \& Turrigiano (2000): multiplicative STDP, and activity-dependent scaling}
+
+\subsection*{(i) As run}
+\begin{align}
+\Dt > 0:&\quad \Delta w = \big(c_p + \sigma\,\zeta\, w\big)\, K(\Dt), \\
+\Dt < 0:&\quad \Delta w = \big(-c_d\, w + \sigma\,\zeta\, w\big)\, K(\Dt), \qquad \zeta \sim \mathcal N(0, 1), \\
+&\quad 10^{-6}\, w_\text{max} \le w \le w_\text{max}.
+\end{align}
+Fixed point (equal numbers of pre-post and post-pre pairs at the same $|\Dt|$):
+\begin{equation}
+c_p = c_d\, w \quad\Longrightarrow\quad w_\text{fp} = \frac{c_p}{c_d}.
+\end{equation}
+Activity-dependent scaling (ADS, his Eq.~3; one sensor $a_j$ per E cell $j$):
+\begin{align}
+\tau_a\, \frac{da_j}{dt} &= -a_j + \sum_k \delta(t - t_j^k), \\
+\frac{dw_{ij}}{dt} &= w_{ij}\Big[\beta\,\big(a_j^\text{goal} - a_j\big) + \gamma \int_0^t \big(a_j^\text{goal} - a_j(s)\big)\, ds\Big].
+\end{align}
+
+\begin{center}
+\small
+\begin{tabular}{lllll}
+\toprule
+parameter & paper & part 5, PING ($w^*$ / $w_\text{info}$) & part 5, COBA ($w^*$ / $w_\text{info}$) & why \\
+\midrule
+$\tau$ & 20 ms & 20 ms & 20 ms & paper \\
+$c_d$ & 0.003 & 0.03 & 0.03 & $\times 10$ speed \\
+$c_p$ & 7 pS & 1.058 / 0.182 nS & 0.718 / 0.767 nS & $c_d\, w_t$ \\
+$\sigma$ & 0.015 & 0 & 0 & no noise (choice) \\
+$w_\text{max}$ & none & 0.988 $\mu$S & 0.890 $\mu$S & cap: $4\times$ largest trained \\
+pairing & nearest spike & nearest spike & nearest spike & paper \\
+\midrule
+$\tau_a$ & 100 s & 1 s & 1 s & $\div 100$ speed \\
+$\beta$ & $4\cdot10^{-5}$ s$^{-1}$Hz$^{-1}$ & $4\cdot10^{-3}$ & $4\cdot10^{-3}$ & $\times 100$ speed \\
+$\gamma$ & $10^{-7}$ s$^{-2}$Hz$^{-1}$ & $10^{-3}$ & $10^{-3}$ & $\times 100^2$ speed \\
+$a_j^\text{goal}$ & 20 Hz & frozen rate (mean 15.7 Hz) & frozen rate (mean 18.0 Hz) & each cell's own \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection*{(ii) Scaled for size (Figure 5b)}
+\begin{align}
+\Dt > 0:&\quad \Delta w = \blue{c_p}\, K(\Dt), \qquad \blue{c_p} = c_d\, \blue{w_t}, \qquad \blue{w_t} \in \{w^*, w_\text{info}\}, \\
+&\quad \frac{\blue{c_p}}{c_d} = \blue{w_t}: \text{ the fixed point is the target.}
+\end{align}
+At its target every pair changes the weight by $\pm c_d\, \blue{w_t}\, K(\Dt)$: $\pm 3\,\%$ of $\blue{w_t}$ at
+$\Dt \to 0$ in every variant (Figure 5a), $\pm 1.058$ / $0.182$ nS in PING and $\pm 0.718$ / $0.767$ nS in COBA
+at $w^*$ / $w_\text{info}$ (Figure 5b).
+
+\subsection*{(iii) Scaled for speed (STDP $\times 10$, ADS $\times 100$)}
+\begin{align}
+\Dt > 0:&\quad \Delta w = \red{c_p}\, K(\Dt), \qquad \red{c_p} = \red{c_d}\, w_t, \\
+\Dt < 0:&\quad \Delta w = -\red{c_d}\, w\, K(\Dt), \qquad \red{c_d} = 10 \times 0.003 = 0.03, \\
+\red{\tau_a}\, \frac{da_j}{dt} &= -a_j + \sum_k \delta(t - t_j^k), \qquad \red{\tau_a} = \frac{100\ \text{s}}{100} = 1\ \text{s}, \\
+\frac{dw_{ij}}{dt} &= w_{ij}\Big[\red{\beta}\,\big(a_j^\text{goal} - a_j\big) + \red{\gamma} \int_0^t \big(a_j^\text{goal} - a_j(s)\big)\, ds\Big],
+\qquad \red{\beta} = 100\,\beta_\text{paper}, \quad \red{\gamma} = 100^2\,\gamma_\text{paper}.
+\end{align}
+Speeding the controller up by $k = 100$ divides its time constant by $k$, multiplies the proportional gain by $k$,
+and the integral gain by $k^2$ (the integral itself is $k$ times shorter).
+
+% =====================================================================================================
+\section*{2. G\"utig, Aharonov, Rotter \& Sompolinsky (2003): nonlinear temporally asymmetric STDP}
+
+\subsection*{(i) As run}
+\begin{align}
+\hat w &= \frac{w}{w_\text{max}} \in [0, 1], \\
+\Dt > 0:&\quad \Delta w = \lambda\, w_\text{max}\, (1 - \hat w)^{\mu}\, K(\Dt), \\
+\Dt < 0:&\quad \Delta w = -\alpha\, \lambda\, w_\text{max}\, \hat w^{\mu}\, K(\Dt), \\
+&\quad 10^{-6}\, w_\text{max} \le w \le w_\text{max}.
+\end{align}
+Fixed point (equal pre-post and post-pre pairs at the same $|\Dt|$):
+\begin{equation}
+(1 - \hat w)^{\mu} = \alpha\, \hat w^{\mu} \quad\Longrightarrow\quad \hat w_\text{fp} = \frac{1}{1 + \alpha^{1/\mu}}.
+\end{equation}
+
+\begin{center}
+\small
+\begin{tabular}{lllll}
+\toprule
+parameter & paper & part 5, PING ($w^*$ / $w_\text{info}$) & part 5, COBA ($w^*$ / $w_\text{info}$) & why \\
+\midrule
+$\alpha$ & 1.05 & 1.05 & 1.05 & paper \\
+$\tau$ & 20 ms & 20 ms & 20 ms & paper \\
+$w_\text{max}$ & 1 (normalised) & 0.2469 $\mu$S & 0.2224 $\mu$S & largest trained weight \\
+$\hat w_t$ & -- & 0.1428 / 0.0246 & 0.1076 / 0.1149 & $w_t / w_\text{max}$ \\
+$\mu$ & 0 to 1 (swept) & 0.0272 / 0.0133 & 0.0231 / 0.0239 & fixed point at $w_t$ \\
+$\lambda$ & $10^{-3}$ & $4.30\cdot10^{-3}$ / $7.38\cdot10^{-4}$ & $3.24\cdot10^{-3}$ / $3.46\cdot10^{-3}$ & = vR per pair at $w_t$ \\
+pairing & all to all & nearest spike & nearest spike & as van Rossum \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection*{(ii) Scaled for size (Figure 5b)}
+\begin{align}
+\hat w &= \frac{w}{\blue{w_\text{max}}}, \qquad \blue{w_\text{max}} = \max_{ij} w_{ij}^\text{trained}, \qquad
+\blue{\hat w_t} = \frac{\blue{w_t}}{\blue{w_\text{max}}}, \\
+\Dt > 0:&\quad \Delta w = \blue{\lambda}\, \blue{w_\text{max}}\, (1 - \hat w)^{\blue{\mu}}\, K(\Dt), \\
+\Dt < 0:&\quad \Delta w = -\alpha\, \blue{\lambda}\, \blue{w_\text{max}}\, \hat w^{\blue{\mu}}\, K(\Dt), \\
+\blue{\mu} &= \frac{\ln \alpha}{\ln\!\big[(1 - \blue{\hat w_t}) / \blue{\hat w_t}\big]}
+\quad\Longrightarrow\quad \hat w_\text{fp} = \frac{1}{1 + \alpha^{1/\blue{\mu}}} = \blue{\hat w_t}, \\
+\blue{\lambda} &= \frac{c_d\, \blue{w_t}}{\alpha\, \blue{w_\text{max}}\, \blue{\hat w_t}^{\,\blue{\mu}}}
+\quad\Longrightarrow\quad \alpha\, \blue{\lambda}\, \blue{w_\text{max}}\, \blue{\hat w_t}^{\,\blue{\mu}} = c_d\, \blue{w_t}.
+\end{align}
+So at its target G\"utig's step per pair is van Rossum's, $\pm c_d\, \blue{w_t}\, K(\Dt)$ (Figure 5). The fixed point
+needs $\blue{\hat w_t} < 0.5$.
+
+\subsection*{(iii) Scaled for speed ($\lambda \times 1$ = van Rossum $\times 10$ per pair)}
+\begin{equation}
+\red{\lambda} = \frac{\red{c_d}\, w_t}{\alpha\, w_\text{max}\, \hat w_t^{\,\mu}}, \qquad \red{c_d} = 10 \times 0.003 = 0.03 .
+\end{equation}
+$\lambda$ carries van Rossum's $\times 10$: G\"utig runs at the same speed per pair as van Rossum ($\lambda \times 1$).
+
+% =====================================================================================================
+\section*{3. Graupner \& Brunel (2012): calcium-based plasticity}
+
+\subsection*{(i) As run}
+\begin{align}
+\frac{dc}{dt} &= -\frac{c}{\tau_\text{Ca}} + C_\text{pre} \sum_i \delta\big(t - t_i^\text{pre} - D\big) + C_\text{post} \sum_j \delta\big(t - t_j^\text{post}\big), \\
+\tau\, \frac{d\rho}{dt} &= -\rho\,(1 - \rho)\,(\rho_\star - \rho) + \gamma_p\,(1 - \rho)\,\Theta\big[c - \theta_p\big]
+- \gamma_d\, \rho\, \Theta\big[c - \theta_d\big] + \sigma \sqrt{\tau}\, \eta(t), \\
+w &= w_0\,\big[1 + (b - 1)\,\rho\big], \qquad w_0 = \frac{w^\text{trained}}{1 + (b - 1)\,\rho_0}, \qquad \rho(0) = \rho_0 = 0.5,
+\end{align}
+so every weight stays within $[w_0,\, b\, w_0] = [0.31,\, 1.69] \times w^\text{trained}$. The rule has no target
+weight. The change after one pair (Figure 5), for a synapse at $\rho_0$:
+\begin{equation}
+\frac{\Delta w}{w} = \frac{(b - 1)\,(\rho_\text{after} - \rho_0)}{1 + (b - 1)\,\rho_0}.
+\end{equation}
+
+\begin{center}
+\small
+\begin{tabular}{lllll}
+\toprule
+parameter & paper (cortical, Table S2) & pair set & rate set & why (pair / rate set) \\
+\midrule
+$\tau_\text{Ca}$ & 22.69 ms & 15.99 ms & 5.93 ms & fitted \\
+$C_\text{pre}$ & 0.5618 & 0.5000 & 0.4997 & fitted ($\le \theta_d / 2$) \\
+$C_\text{post}$ & 1.2396 & 4.1468 & 1.0604 & fitted \\
+$D$ & 4.61 ms & 8.78 ms & 2.50 ms & fitted \\
+$\theta_d$ & 1 & 1 & 1 & paper (the calcium unit) \\
+$\theta_p$ & 1.3 & 2.7321 & 1.0923 & fitted \\
+$\gamma_p$ & 725.1 & 8783.0 & 16044.6 \;($10149.7 \times 1.5808$) & fitted / fitted, $\times 1.58$ \\
+$\gamma_d$ & 331.9 & 2302.3 & 6922.7 \;($4379.2 \times 1.5808$) & tied / fitted, $\times 1.58$ \\
+$\tau$ & 346.4 s & 346.4 s & 346.4 s & paper \\
+$\rho_\star$ & 0.5 & 0.5 & 0.5 & paper \\
+$\rho_0$ & $1 - \beta = 0.5$ & 0.5 & 0.5 & paper \\
+$b = w_1 / w_0$ & 5.41 & 5.41 & 5.41 & paper \\
+$\sigma$ & 3.35 & 0 & 0 & no noise (choice) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection*{(ii) Scaled for size (Figure 5)}
+\begin{align}
+\frac{dc}{dt} &= -\frac{c}{\blue{\tau_\text{Ca}}} + \blue{C_\text{pre}} \sum_i \delta\big(t - t_i^\text{pre} - \blue{D}\big)
++ \blue{C_\text{post}} \sum_j \delta\big(t - t_j^\text{post}\big), \\
+\tau\, \frac{d\rho}{dt} &= -\rho\,(1 - \rho)\,(\rho_\star - \rho) + \blue{\gamma_p}\,(1 - \rho)\,\Theta\big[c - \blue{\theta_p}\big]
+- \blue{\gamma_d}\, \rho\, \Theta\big[c - \theta_d\big], \\
+w &= \blue{w_0}\,\big[1 + (b - 1)\,\rho\big], \qquad \blue{w_0} = \frac{w^\text{trained}}{1 + (b - 1)\,\rho_0}.
+\end{align}
+The calcium rule has no target weight, so it is matched in \% of the weight, to the STDP rules' step per pair
+at their target:
+\begin{equation}
+s(\Dt) = \operatorname{sgn}(\Dt)\, c_d\, K(\Dt) \qquad (\pm 3\,\% \text{ at } \Dt \to 0).
+\end{equation}
+\textbf{Pair set} (free: $\blue{C_\text{pre}}, \blue{C_\text{post}}, \blue{\theta_p}, \blue{\tau_\text{Ca}}, \blue{D}, \blue{\gamma_p}$;
+$\Dt_n$ every 0.25 ms over $(-100, 100)$ ms, $N = 800$):
+\begin{align}
+&\min \sum_{n=1}^{N} \Big[\frac{\Delta w}{w}(\Dt_n) - s(\Dt_n)\Big]^2 + \kappa^2 N c_d^2 \Big(\frac{A_\text{net}}{A_+}\Big)^2,
+\qquad A_\text{net} = \int \frac{\Delta w}{w}\, d\Dt, \quad A_+ = \int_0^{100} s\, d\Dt, \quad \kappa = 3, \\
+&\blue{\gamma_d}:\ \Delta\rho = 0 \text{ after one isolated post spike (the rule as it runs, 0.1-ms steps)}, \qquad
+\blue{C_\text{pre}} \le \theta_d / 2 .
+\end{align}
+\textbf{Rate set} (free: $\blue{C_\text{pre}}, \blue{C_\text{post}}, \blue{\theta_p}, \blue{\tau_\text{Ca}}, \blue{D},
+\blue{\gamma_p}, \blue{\gamma_d}$; $\Dt_n$ every 1 ms, $N = 200$; post rates $\nu_m \in \{1, 2, 5, 10, 15, 20, 30, 40\}$ Hz,
+$M = 8$, pre 3.31 Hz; $v(\nu)$ = the initial drift under independent Poisson pre and post trains):
+\begin{align}
+&\min \frac{1}{N}\sum_{n=1}^{N} \Big[\frac{\frac{\Delta w}{w}(\Dt_n) - s(\Dt_n)}{c_d}\Big]^2
++ \frac{1}{M}\sum_{m=1}^{M} \Big[\frac{v(\nu_m) - v_\text{paper}(\nu_m)}{\max_m |v_\text{paper}|}\Big]^2,
+\qquad \blue{\theta_p} \ge 1.03\, \blue{C_\text{post}}, \\
+&\text{then}\quad \blue{\gamma_{p}},\ \blue{\gamma_{d}} \times 1.5808 \quad \text{so that} \quad \max_{\Dt} \frac{\Delta w}{w}(\Dt) = +3\,\%.
+\end{align}
+$\blue{\theta_p} \ge 1.03\,\blue{C_\text{post}}$ keeps one post spike alone below $\theta_p$, as in the paper. Each
+synapse's own $\blue{w_0}$ makes the change a share of its trained weight, so in $\mu$S a pair moves a strong synapse
+more than a weak one.
+
+\subsection*{(iii) Scaled for speed}
+No time constant was changed: $\tau = 346$ s, as in the paper. But the curve both sets were fitted to is van
+Rossum's $\times 10$ step, so their rates $\gamma_p$, $\gamma_d$ carry that speed-up:
+\begin{align}
+\frac{\Delta w}{w}(\Dt) &\approx \operatorname{sgn}(\Dt)\, \red{c_d}\, K(\Dt), \qquad \red{c_d} = 10 \times 0.003 = 0.03, \\
+\tau\, \frac{d\rho}{dt} &= -\rho\,(1 - \rho)\,(\rho_\star - \rho) + \red{\gamma_p}\,(1 - \rho)\,\Theta\big[c - \theta_p\big]
+- \red{\gamma_d}\, \rho\, \Theta\big[c - \theta_d\big].
+\end{align}
+The paper's own set changes a weight by only $-0.7$ to $+0.1\,\%$ per pair; $\gamma_p$ is $12\times$ (pair set) and
+$22\times$ (rate set) the paper's.
+
+\end{document}

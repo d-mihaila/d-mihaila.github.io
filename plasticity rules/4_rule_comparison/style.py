@@ -1,23 +1,27 @@
 """One look for every figure of the rule comparison (section 4).
 
-Colour = the rule variant, the same in every figure of the notebook:
+Colour = the rule variant, the same in every figure and notebook. The final set (part 7,
+final_figures.ipynb and rule_speed_matching.ipynb), one colour family per rule:
 
-    frozen (no plasticity)          near-black
-    van Rossum, STDP only           dark blue
-    van Rossum, STDP + ADS          aqua (teal)
-    Gütig                           amber
-    calcium (Graupner & Brunel)     red
+    frozen (no plasticity)                   near-black   #191919
+    van Rossum STDP, noise                   dark blue    #184dc0   solid
+    van Rossum STDP, no noise                light blue   #7a93e3   dashed
+    van Rossum STDP + ADS x100, noise        dark teal    #057d9c   solid
+    van Rossum STDP + ADS x100, no noise     light teal   #51c0b5   dashed
+    Gütig, lambda x1                         gold         #cdb53a
+    Gütig, lambda x2.5                       orange       #dd7519
+    Gütig, lambda x5                         brown        #8b3700
+    calcium (Graupner & Brunel)              red          #d22a45
 
-Line style = the network: PING solid, COBA dotted.
+Dashed = without van Rossum's noise. The eight colours were checked with the dataviz palette
+validator, all pairs, on white: worst colour-blind separation dE 8.7 (red/brown, protan),
+worst normal-vision dE 15.3 (orange/gold); lightness and chroma in band. Light blue, light
+teal and gold are below 3:1 contrast on white, so every figure has a legend, the two light
+ones are dashed, and lines are at least 1.8 pt wide.
 
-Figures have three columns, one per rule (van Rossum | Gütig | calcium); the van
-Rossum column carries both of its variants. Parameter sweeps use shades of the
-variant's colour, light (small value) to dark (large value).
-
-The four hues were checked with the dataviz palette validator (all pairs, light
-background): worst colour-blind separation dE 10.2, worst normal-vision dE 17.2.
-Amber and aqua are below 3:1 contrast on white, so every figure has a legend and
-lines are at least 1.6 pt wide.
+Older parts (1-6) use the same keys: "vr", "vr_ads", "gutig", "calcium" keep their family.
+Line style = the network where both share a panel: PING solid, COBA dotted. Parameter sweeps
+use shades of the variant's colour, light (small value) to dark (large value).
 
 Only numpy and matplotlib are needed (the notebook does not import snnlab).
 """
@@ -45,35 +49,75 @@ RESULTS = HERE / "results"  # figures, kept by Git
 # ---------------------------------------------------------------------------
 
 FROZEN = "frozen"
-VARIANTS = ("vr", "vr_ads", "gutig", "calcium")  # the four plastic variants
+VARIANTS = ("vr", "vr_ads", "gutig", "calcium")  # part 4's four plastic variants
+# The final set: part 7's runs (final_figures.ipynb) and the bench (rule_speed_matching.ipynb).
+FINAL = ("vr", "vr_no_noise", "vr_ads", "vr_ads_no_noise", "gutig", "gutig_x2p5", "gutig_x5", "calcium")
 COLORS = {
     FROZEN: "#191919",
-    "vr": "#1757ac",  # dark blue
-    "vr_ads": "#00b894",  # aqua
-    "gutig": "#f2a600",  # amber
-    "calcium": "#ec4647",  # red
+    "vr": "#184dc0",  # dark blue: van Rossum STDP with his noise
+    "vr_no_noise": "#7a93e3",  # light blue: the same without noise (dashed)
+    "vr_ads": "#057d9c",  # dark teal: van Rossum STDP + ADS x100, noise
+    "vr_ads_no_noise": "#51c0b5",  # light teal: the same without noise (dashed)
+    "gutig": "#cdb53a",  # gold: Gütig, lambda as run (x1)
+    "gutig_x2p5": "#dd7519",  # orange: lambda x 2.5
+    "gutig_x5": "#8b3700",  # brown: lambda x 5
+    "calcium": "#d22a45",  # red
 }
 LABELS = {
     FROZEN: "frozen",
-    "vr": "van Rossum: STDP",
-    "vr_ads": "van Rossum: STDP + ADS",
-    "gutig": "Gütig",
+    "vr": "van Rossum STDP (noise)",
+    "vr_no_noise": "van Rossum STDP, no noise",
+    "vr_ads": "van Rossum STDP + ADS ×100 (noise)",
+    "vr_ads_no_noise": "van Rossum STDP + ADS ×100, no noise",
+    "gutig": "Gütig, λ ×1",
+    "gutig_x2p5": "Gütig, λ ×2.5",
+    "gutig_x5": "Gütig, λ ×5",
     "calcium": "calcium (Graupner–Brunel)",
 }
 SHORT = {
     FROZEN: "frozen",
-    "vr": "vR STDP",
-    "vr_ads": "vR STDP+ADS",
-    "gutig": "Gütig",
+    "vr": "vR",
+    "vr_no_noise": "vR no noise",
+    "vr_ads": "vR+ADS",
+    "vr_ads_no_noise": "vR+ADS no noise",
+    "gutig": "Gütig ×1",
+    "gutig_x2p5": "Gütig ×2.5",
+    "gutig_x5": "Gütig ×5",
     "calcium": "calcium",
 }
+# Line style of each variant: dashed = without van Rossum's noise.
+LS = {v: "--" if v.endswith("_no_noise") else "-" for v in (FROZEN, *FINAL)}
+# lambda (Gütig) as a multiple of the value as run (matched per pair to van Rossum's STDP x10)
+LAMBDA = {"gutig": 1.0, "gutig_x2p5": 2.5, "gutig_x5": 5.0}
+# The cache condition behind each final variant (common/trained_networks.CONDITIONS and run_7_steady_state)
+CONDITION = {FROZEN: "frozen", "vr": "vr", "vr_no_noise": "vr_no_noise", "vr_ads": "vr_cell",
+             "vr_ads_no_noise": "vr_cell_no_noise", "gutig": "gutig", "gutig_x2p5": "gutig_x2p5",
+             "gutig_x5": "gutig_x5", "calcium": "calcium"}
+# What each final variant is (the numbers are in the notebooks' parameter tables).
+SETTINGS = {
+    "vr": ("van Rossum et al. 2000", "nearest spike", "σ = 0.015 × √10", "none", "STDP ×10"),
+    "vr_no_noise": ("van Rossum et al. 2000", "nearest spike", "none", "none", "STDP ×10"),
+    "vr_ads": ("van Rossum et al. 2000", "nearest spike", "σ = 0.015 × √10", "per cell, ×100", "STDP ×10, ADS ×100"),
+    "vr_ads_no_noise": ("van Rossum et al. 2000", "nearest spike", "none", "per cell, ×100", "STDP ×10, ADS ×100"),
+    "gutig": ("Gütig et al. 2003", "all to all", "none", "none", "λ ×1: per pair = vR STDP ×10"),
+    "gutig_x2p5": ("Gütig et al. 2003", "all to all", "none", "none", "λ ×2.5"),
+    "gutig_x5": ("Gütig et al. 2003", "all to all", "none", "none", "λ ×5"),
+    "calcium": ("Graupner & Brunel 2012", "calcium (no pairs)", "none", "none", "paper speed"),
+}
+# Part 4b's extra variant: van Rossum STDP + ADS with ADS at 10x (the papers'
+# ordering). A darker aqua, so it reads as a kind of STDP + ADS; checked against
+# aqua and dark blue (normal-vision and colour-blind separation >= 15).
+COLORS["vr_ads_slow"] = "#5e8c7a"  # muted green-grey: not in the final set (drawn dotted)
+LABELS["vr_ads_slow"] = "van Rossum: STDP + slow ADS (10×)"
+SHORT["vr_ads_slow"] = "vR+ADS 10×"
+LS["vr_ads_slow"] = ":"
 # Light and dark ends of each variant's ramp (parameter sweeps). The light end
 # keeps at least 2:1 contrast on white.
 RAMPS = {
-    "vr": ("#6aabf1", "#0e3d7e"),
-    "vr_ads": ("#3fcaa8", "#005c48"),
-    "gutig": ("#f2a600", "#6b4300"),
-    "calcium": ("#f2797a", "#7f1415"),
+    "vr": ("#7a93e3", "#0e2f7a"),
+    "vr_ads": ("#51c0b5", "#03485a"),
+    "gutig": ("#cdb53a", "#5a2400"),
+    "calcium": ("#ee8090", "#7a1428"),
     FROZEN: ("#9c9c9c", "#191919"),
 }
 
@@ -108,7 +152,7 @@ SECTION3_CONDITION = {
 
 def line_kw(variant, network=None, **extra):
     """Colour, style and width of one curve; ``network`` sets the line style."""
-    kw = dict(color=COLORS[variant], lw=1.6, ls="-")
+    kw = dict(color=COLORS[variant], lw=1.8, ls=LS.get(variant, "-"))
     if network is not None:
         kw.update(ls=NET_LS[network], lw=NET_LW[network])
     kw.update(extra)
@@ -240,3 +284,15 @@ def mean_sd_label(prefix, values):
     """'prefix: mean ± SD' for a legend (3 significant digits)."""
     values = np.asarray(values, dtype=float)
     return f"{prefix}: {np.mean(values):.3g} ± {np.std(values):.2g}"
+
+
+# Not in the final set: van Rossum + ADS 10x without noise (part 4d, never run for 50 s), and
+# "additive" (purple): his rule with depression c_p per pair (section 3's control,
+# rule_speed_matching.ipynb section 11).
+COLORS["vr_ads_slow_no_noise"] = "#9bbcaf"
+LABELS["vr_ads_slow_no_noise"] = "van Rossum: STDP + ADS 10×, no noise"
+SHORT["vr_ads_slow_no_noise"] = "vR+ADS 10× no noise"
+LS["vr_ads_slow_no_noise"] = ":"
+COLORS["additive"] = "#7b4fa0"
+LABELS["additive"] = "additive STDP (van Rossum, depression c_p)"
+SHORT["additive"] = "additive STDP"

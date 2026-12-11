@@ -72,12 +72,51 @@ def validate(config):
         raise ValueError(f"{NAME}: delay_steps must be nonnegative")
 
 
+# Continuing a run from saved weights (part 5's 50-s segments): rho is not in snnlab's checkpoint, but it follows
+# from the weights, rho = (w / w0 - 1) / (b - 1), with w0 = w_trained / (1 + (b - 1) rho0) fixed per synapse.
+# A caller sets INITIAL_RHO and INITIAL_WEIGHTS (arrays shaped like the X -> E weights it saved) before the run and
+# back to None after; initialize checks that the rule starts from exactly those weights (same zeros, one unit factor,
+# either orientation), orients rho like them and counts the restore in RESTORED. None (the default): rho0 on every
+# existing synapse, as before.
+INITIAL_RHO = None
+INITIAL_WEIGHTS = None
+RESTORED = 0
+
+
+def _same_weights(a, b):
+    """True if a and b hold the same weights up to one unit factor (and the same zeros)."""
+    if a.shape != b.shape or not torch.equal(a > 0, b > 0):
+        return False
+    m = a > 0
+    if not bool(m.any()):
+        return True
+    r = a[m].double() / b[m].double()
+    return float((r.max() - r.min()) / r.mean()) < 1e-3
+
+
+def _restored_rho(w):
+    global RESTORED
+    rho = torch.as_tensor(INITIAL_RHO, dtype=w.dtype, device=w.device)
+    given = torch.as_tensor(INITIAL_WEIGHTS, dtype=w.dtype, device=w.device)
+    if _same_weights(w, given):
+        pass
+    elif _same_weights(w, given.T):
+        rho = rho.T
+    else:
+        raise RuntimeError(f"{NAME}: the rule does not start from the weights the restored rho belongs to")
+    RESTORED += 1
+    return torch.where(w > 0, rho.clamp(0.0, 1.0), torch.zeros_like(w))
+
+
 def initialize(ctx):
     w = ctx.weights
     cfg = ctx.config
-    rho = torch.where(
-        w > 0, torch.full_like(w, float(cfg["rho0"])), torch.zeros_like(w)
-    )
+    if INITIAL_RHO is not None:
+        rho = _restored_rho(w)
+    else:
+        rho = torch.where(
+            w > 0, torch.full_like(w, float(cfg["rho0"])), torch.zeros_like(w)
+        )
     depth = max(int(cfg["delay_steps"]), 1)
     return {
         "calcium": torch.zeros_like(w),

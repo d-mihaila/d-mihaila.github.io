@@ -1,17 +1,27 @@
-"""Part 5 — 200 s of plasticity in the trained PING and COBA networks, every variant of parameters.py.
+"""Part 5 — 200 s of plasticity in the trained PING, COBA and COBA + inhibition networks, every variant of parameters.py.
 
-What runs (parameters.RUN; the frozen network is the reference and always runs too). One of them exists already:
-part 7 ran van Rossum without noise, nearest spike, at w* with exactly these parameters, so vr__w_star is taken
-from part 7 (PING 200 s; COBA 0-50 s, continued here to 200 s with part 7's own code). --no-reuse runs it again
-here instead. Part 7's van Rossum + ADS ran ADS x100; since 11 Dec 2026 ADS runs x10 (parameters.K_ADS), so both
-ADS variants run here (the x100 runs are kept in data/5_rule_comparison/runs/archive_ads_x100_2026-12-11/).
-    vr__w_star, vr_ads__w_star, gutig__w_star,     van Rossum (no noise) +- ADS x10, Gütig lambda x1, triplet
-    triplet__w_star                                (minimal, sliding threshold), nearest-spike pairing; van Rossum
-    vr__w_info, vr_ads__w_info, gutig__w_info,     and Gütig with their fixed point at w* or w_info, the triplet
-    triplet__w_info                                rule with its step size set by w* or w_info
-    calcium_fit, calcium_rates                     appendix (Graupner & Brunel): runs done; not run by default,
-                                                   their saved runs stay in each network's record
-in PING and in COBA: 8 plastic runs + 1 frozen per network, 200 s each (1000 presentations of 200 ms).
+What runs (parameters.RUN; the frozen network is the reference and always runs too). Since the matching (11 Dec 2026) every rule
+runs in the universal form (All-to-All, Bi & Poo's 16.8 / 33.7 ms window, the matched window at the target;
+plasticity_matching.ipynb), so nothing is taken from part 7 any more (its van Rossum ran nearest spike with 20 ms;
+REUSE_PART7 is empty) and ADS runs x10 (the x100 runs are kept in data/5_rule_comparison/runs/archive_ads_x100_2026-12-11/).
+    vr__w_star, vr_ads__w_star, gutig__w_star       van Rossum (no noise) +- ADS x10, Gütig; equilibrium at w*
+    triplet_hip__w_star, triplet_vis__w_star        the triplet rule, hippocampal and visual-cortex fits, sliding
+                                                    threshold; step size from w*
+    vr__w_info, vr_ads__w_info, gutig__w_info       the same three with their equilibrium at w_info
+    triplet_hip__w_info                             optional (--variants): the triplet rule has no weight equilibrium
+    calcium_fit, calcium_rates                      appendix (Graupner & Brunel): runs done; not run by default,
+                                                    their saved runs stay in each network's record
+in PING, COBA and COBA + inhibition: 8 plastic runs + 1 frozen per network, 200 s each (1000 presentations of 200 ms).
+
+COBA + inhibition (coba_inh, 15 Dec 2026): exp171's student, X -> E <- artificial Poisson inhibition fitted per
+presentation to the trained PING network's inhibition on the same input spikes (common/artificial_inhibition.py; the
+snnlab port reproduces 5_rule_comparison/networks.py spike for spike). Its ADS / triplet goals and its w_info need its
+own frozen run, so before any of its plastic runs ``prepare`` makes (once; then loaded):
+    1. the PING teacher on every presentation of the stream (q_j, lambda_j per presentation; ~minutes)
+    2. the frozen COBA + inhibition network's first 50 s (full mode; also before a smoke run): the goals
+    3. the trained network's test (every network): the 0-s accuracy, and for COBA + inhibition the teacher on the
+       test images, so parallel jobs never compute (and write) the same file at once
+--prepare runs only this (the first job on a cluster; cluster/README.md).
 
 How (the same as part 7, so the records compare like with like)
     - the stream: part 7's (part 4's 250 presentations, then new images, 25 per digit, none repeated);
@@ -23,7 +33,15 @@ How (the same as part 7, so the records compare like with like)
       rule's sliding threshold has the same goals. Both sensors are rebuilt from the spikes at every restart.
     - the rules: rules.network_plasticity (common/network_rules.py, common/triplet_rule.py, common/calcium_rule.py)
     - accuracy: the frozen weights of each snapshot on part 7's 500 test images, every 5 s to 50 s,
-      then every 25 s
+      then every 25 s. The stream saves X -> E at each test time; the test is a separate simulation of
+      those weights with no plasticity (common/trained_networks.evaluate), every image from rest, the
+      same Poisson test spikes every time; the stream itself goes on from where it was (the test does
+      not touch its state). Decision: argmax of the class scores (time mean of each readout unit's
+      pre-reset voltage, exp022's mem-mean readout), not the readout spike count.
+    - confidence (15 Dec 2026), stored with the accuracy at every test time, per test image: the class
+      scores [10], the readout spike counts [10], and from them (trained_networks.confidence)
+      spike_share = true class's readout spikes / all readout spikes, score_share = true class's
+      score / sum of scores, score_margin = (true score - best other) / true score.
 
 What is recorded (data/5_rule_comparison/runs/)
     cache/<mode>/<network>/<variant>__<a>-<b>s.npz   every segment in full: E and I spike times and cells,
@@ -32,15 +50,25 @@ What is recorded (data/5_rule_comparison/runs/)
     <network>.npz / .json   every variant stitched over 0-200 s (keys '<variant>__<quantity>'):
         rate_E, rate_I per presentation; per 1 s: rate, rhythm contrast, spectral peak, ISI CV, ISI
         histogram, active fraction, PING cycles; each cell's rate against its ADS goal per 5 s;
-        accuracy (and per digit); at every snapshot: weight histograms and statistics, pull b / shift a /
+        accuracy (and per digit), and per test image and test time the class scores, readout spike counts
+        and the three confidence measures (keys acc_scores, acc_readout_counts, acc_pred, acc_spike_share,
+        acc_score_share, acc_score_margin; means and medians over images acc_<measure>_mean / _median;
+        'test_labels' once; the frozen network's own at 0 s as 'frozen__acc*'); at every snapshot: weight histograms and statistics, pull b / shift a /
         scatter (in units of w*), distance from the variant's target weight, the speed of the weights,
         weak / near / strong group means, 450 single synapses (the same in every variant)
     weights/<network>__<variant>.npz   X -> E at 0, 25, 50, 100, 150, 200 s (float32, uS)
 
-From the repository root (--smoke takes minutes; with && the full run starts only if it succeeded):
+From the repository root (--smoke takes minutes, plus ~15-30 min the first time for COBA + inhibition's prepare;
+with && the full run starts only if it succeeded):
 
     caffeinate -i uv run python "plasticity rules/5_rule_comparison/run_plasticity.py" --smoke && \
     caffeinate -i uv run python "plasticity rules/5_rule_comparison/run_plasticity.py"
+
+On a cluster: one job per (network, variant), generated by cluster/make_jobs.py (cluster/README.md):
+    run_plasticity.py --prepare                                              once, first
+    run_plasticity.py --networks N --variants V --only-listed --no-record   each run ("frozen" is a variant here)
+        ... --until 100, then the same with --until 200                     a run split into parts (2-day limits)
+    run_plasticity.py --summary-only                                         last: the records of every network
 
 Runtime: 16 plastic runs x 2 million steps; part 7 ran ~11.5 ms per plastic step with 4-6 runs side by side,
 so expect ~12-20 h for everything with 6 workers. --networks, --variants run a subset; a stopped run
@@ -55,6 +83,7 @@ import json
 import os
 import sys
 import time
+import warnings
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
@@ -76,11 +105,35 @@ MODES = {
                  acc_every_s=25, record_s=(25, 50, 100, 150, 200), rate_window_s=5),
     "smoke": dict(r7="smoke", seconds=4, segment_s=2, early_s=2, early_every_s=1, snap_every_s=1,
                   acc_every_s=1, record_s=(1, 2, 3, 4), rate_window_s=1),
+    # triplet_diagnostics.py's closed-loop runs (15 Dec 2026): 10 s in one segment, part 7's stream and 500 test
+    # images, X -> E every 1 s, accuracy at 1, 2, 3, 4, 6, 8, 10 s; and its smoke test
+    "diag": dict(r7="full", seconds=10, segment_s=10, early_s=4, early_every_s=1, snap_every_s=1,
+                 acc_every_s=2, record_s=(1, 2, 4, 10), rate_window_s=1),
+    "diag_smoke": dict(r7="smoke", seconds=2, segment_s=2, early_s=2, early_every_s=1, snap_every_s=1,
+                       acc_every_s=1, record_s=(1, 2), rate_window_s=1),
 }
 GROUPS = {"weak": (0.0, 0.5), "near": (0.8, 1.25), "strong": (2.0, np.inf)}  # trained weight / w*
 TRACKED_PER_GROUP = 150
 BLOCK_PRESENTATIONS = 5  # 1-s blocks
-REUSE_PART7 = {"vr__w_star": "vr_no_noise"}  # part 5 variant -> part 7 variant (part 7's ADS ran x100, part 5's x10)
+REUSE_PART7 = {}  # part 5 variant -> part 7 variant; empty since the matching (11 Dec 2026) (part 7's van Rossum: nearest spike, 20 ms)
+
+
+def triplet_sensor(history, goals, tau_r_ms, dt_ms, steps):
+    """The triplet rule's sliding-threshold sensor after every step so far, from the E spikes of all segments (it is
+    not in snnlab's checkpoint). Per cell: starts at the goal, decays by exp(-dt / tau_r_j) per step and jumps by
+    1000 / tau_r_j Hz at each spike (common/triplet_rule.step); tau_r one value or one per cell. The update of
+    part 7's sensor_state (ADS), with a time constant per cell."""
+    s_parts, c_parts, offset = [], [], 0
+    for part in history:
+        s_parts.append(np.rint(part["E_time_ms"].astype(np.float64) / dt_ms).astype(np.int64) + offset)
+        c_parts.append(part["E_cell"].astype(np.int64))
+        offset += len(part["E_counts"]) * steps
+    s, cell, n = np.concatenate(s_parts), np.concatenate(c_parts), offset
+    goals = np.asarray(goals, dtype=np.float64)
+    tau = np.broadcast_to(np.asarray(tau_r_ms, dtype=np.float64), goals.shape)
+    log_d, gain = -dt_ms / tau, 1000.0 / tau
+    return goals * np.exp(log_d * n) + np.bincount(cell, weights=gain[cell] * np.exp(log_d[cell] * (n - 1 - s)),
+                                                    minlength=goals.size)
 
 
 # ---------------------------------------------------------------------------
@@ -88,11 +141,19 @@ REUSE_PART7 = {"vr__w_star": "vr_no_noise"}  # part 5 variant -> part 7 variant 
 # ---------------------------------------------------------------------------
 
 
-def setup(mode):
-    """Part 7's experiment: networks, test images and the 600-s stream (snnlab, the exp022 bank, MNIST)."""
+def setup(mode, networks=None):
+    """Part 7's experiment: networks, test images and the 600-s stream (snnlab, the exp022 bank, MNIST).
+
+    networks: the networks needed (default: all). COBA + inhibition is added to part 7's PING and COBA when asked
+    for, with the PING teacher of every presentation of this mode's run attached (computed the first time)."""
     import run_7_steady_state as r7
 
     tn, exp, plan = r7.setup(MODES[mode]["r7"])
+    if "coba_inh" in (io.NETWORKS if networks is None else networks):
+        net = tn.load_network("coba_inh", cache_root(mode) / "scratch", teacher=exp.nets["ping"])
+        n = int(round(MODES[mode]["seconds"] / pres_s_of(exp)))
+        net.inhibition.attach_stream(plan, exp.pixels, n, tag=f"{mode}_{n}")
+        exp.nets["coba_inh"] = net
     return r7, tn, exp, plan
 
 
@@ -171,9 +232,9 @@ def run_segment(r7, tn, exp, mode, plan, network, variant, params, goals, histor
     triplet_rate = None
     if plastic and params["rule"] == "triplet" and history:
         # the sliding threshold's sensor at the end of the last segment, rebuilt from every E spike so far (it is not
-        # in snnlab's checkpoint); the same update as ADS's sensor, with the triplet rule's tau_r and goals
+        # in snnlab's checkpoint); the same update as ADS's sensor, with the triplet rule's tau_r (per cell) and goals
         tp = params["triplet"]
-        triplet_rate, _ = r7.sensor_state(history, tp["goals_hz"], tp["tau_r_ms"], proto["dt_ms"], proto["steps"])
+        triplet_rate = triplet_sensor(history, tp["goals_hz"], tp["tau_r_ms"], proto["dt_ms"], proto["steps"])
     calcium_rho = None
     if plastic and params["rule"] == "calcium" and w is not None:
         # rho as it stood at the end of the last segment, from the weights: w0 = w_trained / (1 + (b - 1) rho0)
@@ -220,7 +281,7 @@ def run_segment(r7, tn, exp, mode, plan, network, variant, params, goals, histor
         try:
             with r7.continued(tn, start, inject) as fired:
                 out = tn.run_stream(run_net, plan[start:stop], exp.pixels, request, snapshots=local, noise_seed=None,
-                                    label=f"{net.label} {variant} {t0:g}-{t1:g} s")
+                                    label=f"{net.label} {variant} {t0:g}-{t1:g} s", index_offset=start)
         finally:
             if calcium:
                 restored = calcium_rule.RESTORED
@@ -265,14 +326,20 @@ def run_segment(r7, tn, exp, mode, plan, network, variant, params, goals, histor
     return result, loaded, time.perf_counter() - tick
 
 
-def trained_predictions(tn, exp, network, mode):
-    """The trained network's predictions on the test images (computed once per network)."""
+def trained_predictions(tn, exp, network, mode, *, simulate=True):
+    """The trained network on the test images (computed once per network): dict(pred, scores, readout_counts)."""
     root = cache_root(mode)
-    key = tn.settings_key("part5-trained/v1", exp.nets[network].spec["checkpoint_sha256"], exp.test_ids.tolist())
-    pred, _ = tn.cached(root / network / "accuracy_trained.npz", key,
-                        lambda: dict(pred=tn.accuracy(exp.nets[network], exp.nets[network].w_in, exp.test_x, exp.test_y,
-                                                      root / "scratch", tag="trained")))
-    return pred["pred"]
+    key = tn.settings_key("part5-trained/v2", exp.nets[network].spec["checkpoint_sha256"], exp.test_ids.tolist())
+    path = root / network / "accuracy_trained.npz"
+
+    def compute():
+        if not simulate:
+            raise FileNotFoundError(path)
+        return tn.evaluate(exp.nets[network], exp.nets[network].w_in, exp.test_x, exp.test_y, root / "scratch",
+                           tag="trained")
+
+    result, _ = tn.cached(path, key, compute)
+    return result
 
 
 def segment_accuracy(tn, exp, mode, network, variant, result, start, *, simulate=True, rerun=False):
@@ -283,28 +350,33 @@ def segment_accuracy(tn, exp, mode, network, variant, result, start, *, simulate
     points = {f"{b * pres_s:g} s": b - start for b in acc if start < b <= start + n}
     if start == 0:
         points = {"0 s": 0, **points}
-    key = tn.settings_key("part5-accuracy/v1", variant, exp.test_ids.tolist(), points, result["input_sha"].tolist(),
+    # v2 (15 Dec 2026): also the class scores and readout spike counts of every test image
+    key = tn.settings_key("part5-accuracy/v2", variant, exp.test_ids.tolist(), points, result["input_sha"].tolist(),
                           float(result["w_mean"][-1]))
     t0, t1 = start * pres_s, (start + n) * pres_s
     path = cache_root(mode) / network / f"accuracy_{variant}__{t0:g}-{t1:g}s.npz"
-    trained = trained_predictions(tn, exp, network, mode)
 
     def compute():
         if not simulate:
             raise FileNotFoundError(path)
+        trained = trained_predictions(tn, exp, network, mode)
         return tn.accuracy_points(exp.nets[network], result, points, exp.test_x, exp.test_y, cache_root(mode) / "scratch",
-                                  trained=trained, tag=f"{variant}_{t0:g}s")
+                                  trained=trained, tag=f"{variant}_{t0:g}s", full=True)
 
     pred, _ = tn.cached(path, key, compute, rerun=rerun and simulate)
     return points, pred
 
 
-def variant_parts(r7, tn, exp, mode, plan, network, variant, *, simulate=False, rerun=False, log=None):
-    """Every segment of one variant, in order. simulate=False: load only, up to the first one missing."""
+def variant_parts(r7, tn, exp, mode, plan, network, variant, *, simulate=False, rerun=False, log=None, until_s=None):
+    """Every segment of one variant, in order. simulate=False: load only, up to the first one missing.
+
+    until_s: only the segments that end by then (a cluster job that runs part of a run; the next job continues)."""
     params = P.variant_params(network, variant)
     goals = io.load_ads_goals(network) if params["homeostasis"] == "cell" else None
     parts = []
     for start, stop in segments(mode, pres_s_of(exp)):
+        if until_s is not None and stop * pres_s_of(exp) > until_s + 1e-9:
+            break
         try:
             seg, loaded, seconds = run_segment(r7, tn, exp, mode, plan, network, variant, params, goals, parts, start,
                                                stop, simulate=simulate, rerun=rerun)
@@ -375,7 +447,7 @@ def reused_accuracy(r7, tn, exp, network, condition, parts):
 
 
 def _job_reuse(job):
-    mode, network, variant, threads, rerun = job
+    mode, network, variant, threads, rerun, *_ = job
     import torch
 
     torch.set_num_threads(threads)
@@ -395,14 +467,17 @@ def _job_reuse(job):
 
 
 def _job(job):
-    mode, network, variant, threads, rerun = job
+    mode, network, variant, threads, rerun, *rest = job
+    until_s = rest[0] if rest else None
     import torch
 
     torch.set_num_threads(threads)
-    r7, tn, exp, plan = setup(mode)
+    r7, tn, exp, plan = setup(mode, [network])
     log = []
-    parts, params, _ = variant_parts(r7, tn, exp, mode, plan, network, variant, simulate=True, rerun=rerun, log=log)
+    parts, params, _ = variant_parts(r7, tn, exp, mode, plan, network, variant, simulate=True, rerun=rerun, log=log,
+                                     until_s=until_s)
     tick = time.perf_counter()
+    trained_predictions(tn, exp, network, mode)  # the trained network's test (0 s; the frozen reference)
     if params["rule"] is not None:
         for part in parts:
             segment_accuracy(tn, exp, mode, network, variant, part, int(part["start_presentation"]), rerun=rerun)
@@ -419,7 +494,7 @@ def summarise(mode, network, variants, reuse=True):
     import run_4_long as r4
     import speed_match as sm
 
-    r7, tn, exp, plan = setup(mode)
+    r7, tn, exp, plan = setup(mode, [network])
     cfg = MODES[mode]
     net = exp.nets[network]
     pres_s = pres_s_of(exp)
@@ -440,6 +515,12 @@ def summarise(mode, network, variants, reuse=True):
                 presentation_s=pres_s, active_synapses=int(active.sum()), groups={g: list(map(float, b)) for g, b in GROUPS.items()},
                 group_share={g: float(m.mean()) for g, m in groups.items()}, test_images=int(len(exp.test_y)),
                 variants={}, skipped=[])
+    if net.inhibition is not None:  # COBA + inhibition: the artificial inhibition of every presentation (stream)
+        st = net.inhibition.stream
+        meta["inhibition"] = dict(net.inhibition.fingerprint(), teacher_cell=net.inhibition.teacher.spec["cell"])
+        arrays.update(inh_rate_hz=st["rate_hz"].mean(axis=1), inh_q_us=st["q_us"].mean(axis=1),
+                      inh_mean_us=st["mu_us"].mean(axis=1), inh_sd_us=np.sqrt(st["var_us2"]).mean(axis=1),
+                      inh_teacher_rate_E_hz=st["teacher_rate_E_hz"], inh_teacher_rate_I_hz=st["teacher_rate_I_hz"])
     frozen_parts, _, _ = variant_parts(r7, tn, exp, mode, plan, network, "frozen")
     for variant in ("frozen", *variants):
         try:
@@ -449,6 +530,42 @@ def summarise(mode, network, variants, reuse=True):
             meta["skipped"].append(f"{variant}: {err}")
             print(f"  {network} {variant:16s} skipped (not all saved: {err})", flush=True)
     return arrays, meta
+
+
+def _store_tests(tn, exp, arrays, key, tests):
+    """Per test time: predictions, class scores, readout spike counts and the confidence measures.
+
+    tests: [(time s, dict(pred, scores, readout_counts))], in time order. Writes '<variant>__acc_*' arrays
+    ([T, N] or [T, N, 10]; N test images in exp.test_y's order, 'test_labels'), and the accuracy itself
+    ('acc_t_s', 'acc', 'acc_per_digit'; the plastic variants overwrite these with the same values).
+    """
+    y = exp.test_y
+    arrays["test_labels"] = np.asarray(y)
+    t = np.array([w for w, _ in tests], dtype=np.float64)
+    pred = np.stack([np.asarray(r["pred"]) for _, r in tests]).astype(np.int8)
+    scores = np.stack([np.asarray(r["scores"]) for _, r in tests]).astype(np.float32)
+    counts = np.stack([np.asarray(r["readout_counts"]) for _, r in tests]).astype(np.int32)
+    arrays[key + "acc_t_s"] = t
+    arrays[key + "acc"] = 100.0 * (pred == y).mean(axis=1)
+    arrays[key + "acc_per_digit"] = np.array([[100.0 * float(np.mean(p[y == d] == d)) for d in range(10)] for p in pred])
+    arrays[key + "acc_pred"] = pred
+    arrays[key + "acc_scores"] = scores
+    arrays[key + "acc_readout_counts"] = counts
+    arrays[key + "acc_readout_total"] = counts.sum(axis=2)
+    conf = [tn.confidence(s, c, y) for s, c in zip(scores, counts)]
+    for m in ("spike_share", "score_share", "score_margin"):
+        per = np.stack([c[m] for c in conf]).astype(np.float32)
+        arrays[key + f"acc_{m}"] = per
+        with np.errstate(all="ignore"), warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)  # a test time with no wrong (or no right) image
+            arrays[key + f"acc_{m}_mean"] = np.nanmean(per, axis=1)
+            arrays[key + f"acc_{m}_median"] = np.nanmedian(per, axis=1)
+            # the same over correctly and wrongly classified images only
+            arrays[key + f"acc_{m}_mean_correct"] = np.array([np.nanmean(v[p == y]) if (p == y).any() else np.nan
+                                                             for v, p in zip(per, pred)])
+            arrays[key + f"acc_{m}_mean_wrong"] = np.array([np.nanmean(v[p != y]) if (p != y).any() else np.nan
+                                                           for v, p in zip(per, pred)])
+    arrays[key + "acc_silent_share"] = (counts.sum(axis=2) == 0).mean(axis=1)
 
 
 def _summarise_variant(r7, tn, exp, plan, mode, network, variant, reuse, frozen_parts, arrays, meta,
@@ -483,17 +600,31 @@ def _summarise_variant(r7, tn, exp, plan, mode, network, variant, reuse, frozen_
                     restart_jump_E_hz=r7._jump(rate["E"], parts, pres_s),
                     source=f"part 7 ({REUSE_PART7[variant]})" if reused else "part 5")
         if params["rule"] is None:
+            # the frozen network's test (its weights never change): the trained evaluation, at 0 s
+            try:
+                trained_eval = trained_predictions(tn, exp, network, mode, simulate=False)
+            except FileNotFoundError:
+                trained_eval = None
+            if trained_eval is not None:
+                _store_tests(tn, exp, arrays, key, [(0.0, trained_eval)])
+                info.update(accuracy=[float(arrays[key + "acc"][0])],
+                            spike_share_mean=[float(arrays[key + "acc_spike_share_mean"][0])])
             meta["variants"][variant] = info
             return True
         t, acc, digit = [], [], []
         if reused:
             tests = reused_accuracy(r7, tn, exp, network, condition7, parts)
         else:
-            tests = []
+            tests, full = [], []
             for part in parts:
-                points, pred = segment_accuracy(tn, exp, mode, network, variant, part, int(part["start_presentation"]),
-                                                simulate=False)
-                tests += [((int(part["start_presentation"]) + b) * pres_s, pred[name]) for name, b in points.items()]
+                points, res = segment_accuracy(tn, exp, mode, network, variant, part, int(part["start_presentation"]),
+                                               simulate=False)
+                for name, b in points.items():
+                    when = (int(part["start_presentation"]) + b) * pres_s
+                    tests.append((when, res[name]))
+                    full.append((when, dict(pred=res[name], scores=res[name + "__scores"],
+                                            readout_counts=res[name + "__readout_counts"])))
+            _store_tests(tn, exp, arrays, key, full)
         for when, pred in tests:
             t.append(when)
             acc.append(100.0 * float(np.mean(pred == exp.test_y)))
@@ -532,10 +663,48 @@ def _summarise_variant(r7, tn, exp, plan, mode, network, variant, reuse, frozen_
         keep = {s: w for s, w in snaps if any(abs(s - r) < 1e-9 for r in (0, *cfg["record_s"])) or s == snaps[-1][0]}
         io.save_weights(OUT / ("weights_smoke" if mode == "smoke" else "weights") / f"{network}__{variant}", keep)
         info.update(accuracy=acc, weights_kept_s=sorted(keep))
+        if key + "acc_spike_share_mean" in arrays:
+            info.update(spike_share_mean=arrays[key + "acc_spike_share_mean"].tolist(),
+                        score_share_mean=arrays[key + "acc_score_share_mean"].tolist())
         meta["variants"][variant] = info
         print(f"  {network} {variant:16s} to {info['end_s']:5.0f} s: accuracy {acc[0]:.1f} -> {acc[-1]:.1f} % | "
               f"pull b {split[-1]['b']:+.2f} | distance from target {100 * to_target[-1]:.0f} %", flush=True)
         return True
+
+
+# ---------------------------------------------------------------------------
+# Before the runs: what every job of a network needs, made once
+# ---------------------------------------------------------------------------
+
+
+def prepare(mode, networks, *, threads=0):
+    """Make (or load) what the runs of ``networks`` need before any of them starts; simulates only what is missing.
+
+    COBA + inhibition: the PING teacher on the full stream, the frozen network's first 50 s (full mode, also for a
+    smoke run: its goals), and the teacher on this mode's stream. Every network: the trained network's test in this
+    mode (accuracy at 0 s; for COBA + inhibition also the teacher on the test images). Returns a log (list of dicts)."""
+    import torch
+
+    if threads:
+        torch.set_num_threads(threads)
+    log = []
+    tick = time.perf_counter()
+    if "coba_inh" in networks:
+        r7, tn, exp, plan = setup("full", ["coba_inh"])  # the full stream's teacher (1000 presentations)
+        first = segments("full", pres_s_of(exp))[0]
+        seg, loaded, seconds = run_segment(r7, tn, exp, "full", plan, "coba_inh", "frozen",
+                                           P.variant_params("coba_inh", "frozen"), None, [], *first)
+        log.append(dict(what="COBA + inhibition: frozen 0-50 s (full; the goals)", loaded=bool(loaded), minutes=seconds / 60))
+        goals = io.load_ads_goals("coba_inh")
+        print(f"  COBA + inhibition goals: mean {goals.mean():.2f} Hz, {int((goals > P.ACTIVE_HZ).sum())} of "
+              f"{goals.size} E cells above {P.ACTIVE_HZ:g} Hz", flush=True)
+    r7, tn, exp, plan = setup(mode, networks)
+    for network in networks:
+        t0 = time.perf_counter()
+        trained_predictions(tn, exp, network, mode)
+        log.append(dict(what=f"{network}: the trained network's test ({mode})", minutes=(time.perf_counter() - t0) / 60))
+    print(f"prepare ({mode}): done in {(time.perf_counter() - tick) / 60:.1f} min", flush=True)
+    return log
 
 
 # ---------------------------------------------------------------------------
@@ -546,25 +715,57 @@ def _summarise_variant(r7, tn, exp, plan, mode, network, variant, reuse, frozen_
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--networks", nargs="+", choices=list(io.NETWORKS), default=list(io.NETWORKS))
-    parser.add_argument("--variants", nargs="+", choices=[v for v in P.VARIANTS if v != "frozen"], default=list(P.RUN))
+    parser.add_argument("--variants", nargs="+", choices=list(P.VARIANTS), default=list(P.RUN),
+                        help="plastic variants (the frozen network always runs too, unless --only-listed)")
     parser.add_argument("--workers", type=int, default=None, help="runs side by side (default: up to 6)")
     parser.add_argument("--threads", type=int, default=0, help="torch threads per run (default: cores / workers)")
     parser.add_argument("--smoke", action="store_true", help="4 s in 2-s segments, 64 test images: checks the pipeline")
     parser.add_argument("--rerun", action="store_true", help="simulate the segments again")
     parser.add_argument("--summary-only", action="store_true", help="only stitch what is saved (simulates nothing)")
-    parser.add_argument("--no-reuse", action="store_true", help="run vr__w_star here instead of taking part 7's")
+    parser.add_argument("--no-reuse", action="store_true", help="never take a run from part 7 (none is taken since the matching (11 Dec 2026): REUSE_PART7 is empty)")
+    parser.add_argument("--prepare", action="store_true",
+                        help="only make what the runs need first (COBA + inhibition's teacher and goals, the trained "
+                             "networks' tests); the first job on a cluster")
+    parser.add_argument("--only-listed", action="store_true",
+                        help="run exactly --variants ('frozen' only if listed); one cluster job per run")
+    parser.add_argument("--no-record", action="store_true",
+                        help="do not build the networks' records at the end (cluster jobs; --summary-only does it)")
+    parser.add_argument("--until", type=float, default=None,
+                        help="simulate only up to this many seconds (a segment end, e.g. 100); a later call continues "
+                             "from the last saved segment (cluster jobs split into parts)")
     args = parser.parse_args()
     mode = "smoke" if args.smoke else "full"
     networks = [n for n in io.NETWORKS if n in args.networks]
-    variants = [v for v in P.VARIANTS if v in args.variants]
+    variants = [v for v in P.VARIANTS if v in args.variants and v != "frozen"]
+    run_frozen = not args.only_listed or "frozen" in args.variants
+    if args.until is not None and mode != "full":  # a cluster job's part as a smoke test: the same share of the run
+        seg_s = MODES[mode]["segment_s"]
+        share = args.until / MODES["full"]["seconds"]
+        args.until = max(seg_s, round(share * MODES[mode]["seconds"] / seg_s) * seg_s)
+    if args.until is not None:
+        seg_s = MODES[mode]["segment_s"]
+        if not (0 < args.until <= MODES[mode]["seconds"]) or abs(args.until / seg_s - round(args.until / seg_s)) > 1e-9:
+            sys.exit(f"--until must be a multiple of {seg_s:g} s up to {MODES[mode]['seconds']:g} s")
     started = time.perf_counter()
 
-    P.assert_targets()  # w* and w_info as in parameters.EXPECTED, or stop here
-    print("part 5 parameters (parameters.py; w* and w_info checked against EXPECTED):", flush=True)
+    if not args.summary_only:
+        prepare_log = prepare(mode, networks, threads=args.threads)
+        if args.prepare:
+            P.assert_targets(networks=networks)
+            for net in networks:
+                print(f"  {io.LABELS[net]}: w* = {P.w_star(net):.7g} uS, w_info = {P.w_info(net):.7g} uS", flush=True)
+            io.save_json(OUT / ("smoke" if mode == "smoke" else "") / "prepare.json",
+                         dict(mode=mode, networks=networks, log=prepare_log,
+                              targets={n: dict(w_star_us=P.w_star(n), w_info_us=P.w_info(n)) for n in networks},
+                              saved=time.strftime("%Y-%m-%d %H:%M:%S")))
+            return
+    P.assert_targets(networks=networks)  # w* and w_info as in parameters.EXPECTED, or stop here
+    print("part 5 parameters (parameters.py; w* and w_info checked against EXPECTED; None: not pinned yet):", flush=True)
     for net in networks:
+        pinned = "" if P.EXPECTED[net]["w_info"] is not None else " (w_info not pinned in parameters.EXPECTED yet)"
         print(f"  {io.LABELS[net]}: w* = {P.w_star(net):.5f} uS, w_info = {P.w_info(net):.5f} uS "
-              f"(window {P.WINDOW_MS:g} ms), largest trained weight {P.w_max_trained(net):.4f} uS", flush=True)
-    _, _, exp, _ = setup(mode)
+              f"(window {P.WINDOW_MS:g} ms), largest trained weight {P.w_max_trained(net):.4f} uS{pinned}", flush=True)
+    _, _, exp, _ = setup(mode, networks)
     weights = check_weights(exp, networks)
     for net in networks:
         print(f"  {net}: the network's X -> E weights are {weights[net]} to the ones parameters.py used", flush=True)
@@ -572,21 +773,26 @@ def main():
         sys.exit("part 5 stops: the networks do not run on the weights the parameters were derived from.")
 
     reuse = mode == "full" and not args.no_reuse
-    jobs = [] if args.summary_only else [(mode, net, v) for net in networks for v in ("frozen", *variants)]
+    listed = (("frozen",) if run_frozen else ()) + tuple(variants)
+    jobs = [] if args.summary_only else [(mode, net, v) for net in networks for v in listed]
     for m, net, v in jobs:
         where = f"taken from part 7 ({REUSE_PART7[v]}; missing segments simulated)" if reuse and v in REUSE_PART7 else "run here"
-        print(f"  {io.LABELS[net]:5s} {v:16s} {where}", flush=True)
+        print(f"  {io.LABELS[net]:17s} {v:20s} {where}", flush=True)
     workers = args.workers or max(1, min(len(jobs), 6))
     threads = args.threads or max(1, (os.cpu_count() or 1) // workers)
-    print(f"part 5 ({mode}): {len(jobs)} runs of {MODES[mode]['seconds']} s, {workers} side by side, "
+    upto = "" if args.until is None else f" (this call: up to {args.until:g} s)"
+    print(f"part 5 ({mode}): {len(jobs)} runs of {MODES[mode]['seconds']} s{upto}, {workers} side by side, "
           f"{threads} threads each", flush=True)
     rows, failed = [], []
     left = {n: sum(1 for j in jobs if j[1] == n) for n in networks}
     done = set()
 
     def finish(network):
+        if args.no_record:
+            done.add(network)
+            return
         print(f"record of {network} (loads everything; simulates nothing):", flush=True)
-        arrays, meta = summarise(mode, network, [*P.RUN, *P.RUN_APPENDIX], reuse=reuse)  # every variant saved so far
+        arrays, meta = summarise(mode, network, [*P.RUN, *P.RUN_OPTIONAL, *P.RUN_APPENDIX], reuse=reuse)  # every variant saved so far
         meta["runs"] = [r for r in rows if r["network"] == network]
         meta["failed"] = [r for r in failed if r["network"] == network]
         meta["weights_check"] = weights[network]
@@ -596,7 +802,8 @@ def main():
 
     if jobs:
         with ProcessPoolExecutor(max_workers=workers) as pool:
-            futures = {pool.submit(_job_reuse if (reuse and v in REUSE_PART7) else _job, (m, net, v, threads, args.rerun)): (net, v)
+            futures = {pool.submit(_job_reuse if (reuse and v in REUSE_PART7) else _job,
+                                   (m, net, v, threads, args.rerun, args.until)): (net, v)
                        for m, net, v in jobs}
             for f in as_completed(futures):
                 network, variant = futures[f]

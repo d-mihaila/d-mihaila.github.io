@@ -10,14 +10,20 @@ it equals ``vanrossum_rule`` and snnlab's built-in ``NonlinearSTDP``.
 STDP, per synapse, Delta t = t_post - t_pre, w_hat = w / w_max (w_min = 0):
     pre before post: w += K(Delta t) [a_plus (1 - w_hat)^mu_plus + nu w]
     post before pre: w += K(Delta t) [-a_minus w_hat^mu_minus + nu w]
-    K = exp(-|Delta t| / tau),  nu ~ N(0, sigma^2), a fresh draw per update
+    K = exp(-Delta t / tau_plus) for Delta t > 0, exp(Delta t / tau_minus) for Delta t < 0,
+    nu ~ N(0, sigma^2), a fresh draw per update
 This is snnlab's NonlinearSTDP plus van Rossum's noise term.
     van Rossum (2000): a_plus = c_p, mu_plus = 0, a_minus = c_d w_max, mu_minus = 1
     Gütig (2003):      a_plus = lambda w_max, a_minus = alpha lambda w_max,
                        mu_plus = mu_minus = mu, sigma = 0
+Time constants: rule(tau_ms=...) gives one window time constant for both sides (the
+config then holds "tau_ms" only, as before the matching of 11 Dec 2026, so older runs keep their
+cache keys); rule(tau_plus_ms=..., tau_minus_ms=...) gives the two sides their own
+(part 5 since the matching (11 Dec 2026): Bi & Poo's 16.8 ms and 33.7 ms). The presynaptic trace
+decays with tau_plus, the postsynaptic trace with tau_minus.
 
 Pairing: "restricted" (van Rossum's nearest-spike rule, NEST stdp_nn_restr_synapse)
-or "all_to_all" (snnlab's traces; Gütig's paper). Same conventions as snnlab:
+or "all_to_all" (snnlab's traces; Gütig's paper; part 5 since the matching (11 Dec 2026)). Same conventions as snnlab:
 presynaptic arrivals and emitted postsynaptic spikes; same-step pairs do not pair;
 every term of a step uses the start-of-step weight; snnlab then clips to
 [w_min, w_max].
@@ -62,6 +68,13 @@ PAIRINGS = ("restricted", "all_to_all")
 _GENERATORS: dict[int, torch.Generator] = {}
 
 
+def _taus(cfg):
+    """(tau_plus, tau_minus) in ms: the two given, or tau_ms for both (configs before the matching of 11 Dec 2026)."""
+    if "tau_plus_ms" in cfg:
+        return float(cfg["tau_plus_ms"]), float(cfg["tau_minus_ms"])
+    return float(cfg["tau_ms"]), float(cfg["tau_ms"])
+
+
 def reset_noise(seed):
     """Start the noise stream of ``seed`` again from its beginning."""
     _GENERATORS[int(seed)] = torch.Generator().manual_seed(int(seed))
@@ -79,7 +92,6 @@ def validate(config):
         "a_minus_us",
         "mu_plus",
         "mu_minus",
-        "tau_ms",
         "sigma",
         "pairing",
         "seed",
@@ -95,8 +107,13 @@ def validate(config):
         "apply_at",
     }
     missing = required - set(config)
+    if "tau_ms" not in config and not {"tau_plus_ms", "tau_minus_ms"} <= set(config):
+        missing.add("tau_ms (or tau_plus_ms and tau_minus_ms)")
     if missing:
         raise ValueError(f"{NAME}: missing config {sorted(missing)}")
+    for tau in _taus(config):
+        if not tau > 0:
+            raise ValueError(f"{NAME}: the window time constants must be positive")
     if config["pairing"] not in PAIRINGS:
         raise ValueError(f"{NAME}: pairing must be one of {PAIRINGS}")
     if config["homeostasis"] not in HOMEOSTASIS:
@@ -107,7 +124,7 @@ def validate(config):
     for key in ("beta", "gamma", "goal_hz", "floor_fraction"):
         if not math.isfinite(config[key]) or config[key] < 0:
             raise ValueError(f"{NAME}: {key} must be finite and nonnegative")
-    for key in ("tau_ms", "w_max_us", "tau_rate_ms", "apply_at"):
+    for key in ("w_max_us", "tau_rate_ms", "apply_at"):
         if not config[key] > 0:
             raise ValueError(f"{NAME}: {key} must be positive")
     if config["homeostasis"] == "cell":
@@ -148,7 +165,7 @@ def _noise(cfg, shape, dtype):
 
 def _potentiation(cfg, sub, age_pre, age_post_cols, pre_trace, dt_ms):
     """Change of the columns of the cells that fired now; sub = w[:, cols]."""
-    tau = float(cfg["tau_ms"])
+    tau = _taus(cfg)[0]
     if cfg["pairing"] == "restricted":
         lag = age_pre[0]  # steps since each input's latest arrival before now
         ok = (lag < 0.5 * NO_SPIKE)[:, None] & (lag[:, None] <= age_post_cols[None, :])
@@ -169,7 +186,7 @@ def _potentiation(cfg, sub, age_pre, age_post_cols, pre_trace, dt_ms):
 
 def _depression(cfg, sub, age_post, age_pre_rows, post_trace, dt_ms):
     """Change of the rows of the inputs that arrived now; sub = w[rows, :]."""
-    tau = float(cfg["tau_ms"])
+    tau = _taus(cfg)[1]
     if cfg["pairing"] == "restricted":
         age = age_post[0]  # steps since each cell's latest spike before now
         ok = (age < 0.5 * NO_SPIKE)[None, :] & (age[None, :] <= age_pre_rows[:, None])
@@ -246,9 +263,9 @@ def step(ctx):
 
     age_pre = (state["pre_age"] + 1.0).clamp(max=NO_SPIKE)
     age_post = (state["post_age"] + 1.0).clamp(max=NO_SPIKE)
-    decay = math.exp(-dt_ms / float(cfg["tau_ms"]))
-    pre_trace = state["pre_trace"] * decay  # read before this step's jumps
-    post_trace = state["post_trace"] * decay
+    tau_plus, tau_minus = _taus(cfg)
+    pre_trace = state["pre_trace"] * math.exp(-dt_ms / tau_plus)  # read before this step's jumps
+    post_trace = state["post_trace"] * math.exp(-dt_ms / tau_minus)
 
     delta = torch.zeros_like(w)
     rows = pre[0].nonzero(as_tuple=True)[0]
@@ -317,8 +334,10 @@ def rule(
     a_minus_us,
     mu_plus,
     mu_minus,
-    tau_ms,
     w_max_us,
+    tau_ms=None,
+    tau_plus_ms=None,
+    tau_minus_ms=None,
     sigma=0.0,
     pairing="restricted",
     seed=0,
@@ -337,12 +356,20 @@ def rule(
     from snnlab.plasticity import CustomPlasticity
 
     register()
+    if (tau_plus_ms is None) != (tau_minus_ms is None):
+        raise ValueError(f"{NAME}: give both tau_plus_ms and tau_minus_ms, or tau_ms")
+    if tau_plus_ms is None:
+        if tau_ms is None:
+            raise ValueError(f"{NAME}: give tau_ms, or tau_plus_ms and tau_minus_ms")
+        taus = dict(tau_ms=float(tau_ms))  # one time constant: the config as before the matching of 11 Dec 2026
+    else:
+        taus = dict(tau_plus_ms=float(tau_plus_ms), tau_minus_ms=float(tau_minus_ms))
     config = dict(
         a_plus_us=float(a_plus_us),
         a_minus_us=float(a_minus_us),
         mu_plus=float(mu_plus),
         mu_minus=float(mu_minus),
-        tau_ms=float(tau_ms),
+        **taus,
         sigma=float(sigma),
         pairing=str(pairing),
         seed=int(seed),
@@ -362,27 +389,70 @@ def rule(
     )
 
 
-def vanrossum(*, c_p_us, c_d, tau_ms, w_max_us, **kwargs):
-    """Van Rossum's rule: constant potentiation c_p, depression c_d * w."""
+def vanrossum(*, c_p_us, c_d, w_max_us, **kwargs):
+    """Van Rossum's rule: constant potentiation c_p, depression c_d * w (tau_ms, or tau_plus_ms and tau_minus_ms)."""
     return rule(
         a_plus_us=c_p_us,
         a_minus_us=c_d * w_max_us,
         mu_plus=0.0,
         mu_minus=1.0,
-        tau_ms=tau_ms,
         w_max_us=w_max_us,
         **kwargs,
     )
 
 
-def gutig(*, lam, alpha, mu, tau_ms, w_max_us, **kwargs):
-    """Gütig's rule: lambda w_max (1 - w_hat)^mu up, alpha lambda w_max w_hat^mu down."""
+def gutig(*, lam, alpha, mu, w_max_us, **kwargs):
+    """Gütig's rule: lambda w_max (1 - w_hat)^mu up, alpha lambda w_max w_hat^mu down (tau_ms, or tau_plus_ms and
+    tau_minus_ms)."""
     return rule(
         a_plus_us=lam * w_max_us,
         a_minus_us=alpha * lam * w_max_us,
         mu_plus=mu,
         mu_minus=mu,
-        tau_ms=tau_ms,
         w_max_us=w_max_us,
         **kwargs,
     )
+
+
+def test_network_rule(pairing="all_to_all", n=24, seconds=3.0, seed=0, dt_ms=0.1, mu=(0.0, 1.0)):
+    """step() against 5_rule_comparison/rules.run_stdp: n inputs x n cells, input i -> cell i compared with the
+    bench's column i, with Bi & Poo's two time constants (16.8, 33.7 ms), no noise, no homeostasis. mu = (mu_plus,
+    mu_minus): (0, 1) is van Rossum, (mu, mu) Gütig. Needs torch, not snnlab. Returns the largest difference (float64;
+    expect ~1e-15) and the largest change, so a pass is not trivially zero."""
+    import sys
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "5_rule_comparison"))
+    import rules
+
+    rng = np.random.default_rng(seed)
+    steps = int(round(seconds * 1000 / dt_ms))
+    pre = rng.random((steps, n)) < rng.uniform(5, 40, n) * dt_ms / 1000
+    post = rng.random((steps, n)) < rng.uniform(5, 60, n) * dt_ms / 1000
+    pre[100, :], post[100, :] = True, True  # same-step spikes must not pair
+    w_max = 0.25
+    w0 = rng.uniform(0.02, 0.2, n)
+    w0[:2] = 1e-6  # near the floor
+    cfg = dict(a_plus_us=3e-3, a_minus_us=0.05 * w_max, mu_plus=float(mu[0]), mu_minus=float(mu[1]),
+               tau_plus_ms=16.8, tau_minus_ms=33.7, sigma=0.0, pairing=pairing, seed=0, w_max_us=w_max,
+               existing_only=True, floor_fraction=1e-6, homeostasis="none", goals_hz=[], goal_hz=0.0,
+               tau_rate_ms=1e5, beta=0.0, gamma=0.0, apply_at=1e-4)
+    validate(cfg)
+    w = torch.tensor(np.diag(w0), dtype=torch.float64)
+    ctx = SimpleNamespace(weights=w, config=cfg, dt_ms=dt_ms, state=None, pre_spikes=None, post_spikes=None)
+    state = initialize(ctx)
+    for t in range(steps):
+        ctx.weights, ctx.state = w, state
+        ctx.pre_spikes = torch.tensor(pre[t][None, :], dtype=torch.float64)
+        ctx.post_spikes = torch.tensor(post[t][None, :], dtype=torch.float64)
+        delta, state = step(ctx)
+        w = (w + delta).clamp(0.0, w_max)
+    bench_cfg = dict(rule="stdp", a_plus=cfg["a_plus_us"], a_minus=cfg["a_minus_us"], mu_plus=cfg["mu_plus"],
+                     mu_minus=cfg["mu_minus"], tau_plus_ms=16.8, tau_minus_ms=33.7, w_max=w_max, sigma=0.0,
+                     pairing=pairing)
+    bench = rules.run_stdp(bench_cfg, pre, post, w0)
+    got = torch.diagonal(w).numpy()
+    return float(np.abs(got - bench["w"]).max()), float(np.abs(bench["w"] - w0).max())

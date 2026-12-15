@@ -1,10 +1,11 @@
 """Part 5's colours and line styles: one place for every figure (calibration_experiments.ipynb, plot_findings.ipynb).
 
-Colour = the rule:            van Rossum blue, van Rossum + ADS teal, Gütig gold, triplet orange, frozen black;
+Colour = the rule:            van Rossum blue, van Rossum + ADS teal, Gütig gold, triplet (hippocampal fit) orange,
+                              triplet (visual-cortex fit) magenta, frozen black;
                               calcium (appendix: runs done, not in the calibration any more) red.
 Line style = the variant:     w* solid, w_info dotted (round dots); calcium: rate set solid, pair set dotted.
 Two calcium references: the paper's cortical set pink (dash-dot), the rate set before its scaling a faded red.
-The two networks, where they share an axis: PING purple, COBA green (no rule uses them). The threshold curve
+The networks, where they share an axis: PING purple, COBA green, COBA + inhibition brown (no rule uses them). The threshold curve
 n(w) of the E cell: black.
 
     import style as S
@@ -24,12 +25,14 @@ COLORS = {
     "vr": "#184dc0",  # blue: van Rossum (no noise), no ADS
     "vr_ads": "#057d9c",  # teal: van Rossum + ADS x10
     "gutig": "#b8961c",  # gold: Gütig lambda x1
-    "triplet": "#e8590c",  # orange: Pfister & Gerstner's triplet rule (sliding threshold)
+    "triplet": "#e8590c",  # orange: Pfister & Gerstner's triplet rule, hippocampal fit (sliding threshold)
+    "triplet_vis": "#b5179e",  # magenta: the triplet rule, visual-cortex fit
     "calcium": "#d22a45",  # red: both calcium sets
     "calcium_paper": "#e88a9a",  # pink: the paper's cortical set (a reference, calibration only)
     "calcium_rates_x1": "#e9a0aa",  # faded red: the rate set before its x1.58 scaling (calibration only)
 }
-NET_COLORS = {"ping": "#6a3d9a", "coba": "#3b8b3b"}  # purple, green: the networks where they share an axis
+NET_COLORS = {"ping": "#6a3d9a", "coba": "#3b8b3b", "coba_inh": "#8c510a"}  # purple, green, brown: the networks
+# where they share an axis (coba_inh: COBA with exp171's artificial, PING-calibrated inhibition; networks.py)
 NEED_COLOR = "#191919"  # the E cell's threshold curve n(w)
 GREY = "#6b6b6b"  # reference lines (w*, w_info, zero)
 
@@ -45,7 +48,10 @@ VARIANTS = {
     "vr_ads__w_info": ("vr_ads", ":"),
     "gutig__w_star": ("gutig", "-"),
     "gutig__w_info": ("gutig", ":"),
-    "triplet__w_star": ("triplet", "-"),
+    "triplet_hip__w_star": ("triplet", "-"),
+    "triplet_hip__w_info": ("triplet", ":"),
+    "triplet_vis__w_star": ("triplet_vis", "-"),
+    "triplet__w_star": ("triplet", "-"),  # planned before the matching, never run (visual-cortex fit)
     "triplet__w_info": ("triplet", ":"),
     "calcium_rates": ("calcium", "-"),
     "calcium_fit": ("calcium", ":"),
@@ -58,10 +64,13 @@ SHORT = {
     "vr__w_info": "vR · w_info",
     "vr_ads__w_star": "vR + ADS ×10 · w*",
     "vr_ads__w_info": "vR + ADS ×10 · w_info",
-    "gutig__w_star": "Gütig λ×1 · w*",
-    "gutig__w_info": "Gütig λ×1 · w_info",
-    "triplet__w_star": "triplet · w*",
-    "triplet__w_info": "triplet · w_info",
+    "gutig__w_star": "Gütig · w*",
+    "gutig__w_info": "Gütig · w_info",
+    "triplet_hip__w_star": "triplet (hippocampal) · w*",
+    "triplet_hip__w_info": "triplet (hippocampal) · w_info",
+    "triplet_vis__w_star": "triplet (visual cortex) · w*",
+    "triplet__w_star": "triplet (before matching) · w*",
+    "triplet__w_info": "triplet (before matching) · w_info",
     "calcium_rates": "calcium · rate set",
     "calcium_fit": "calcium · pair set",
     "calcium_paper": "calcium · paper's cortical set",
@@ -70,8 +79,9 @@ SHORT = {
 FAMILY_LABELS = {
     "vr": "van Rossum, no noise, no ADS",
     "vr_ads": "van Rossum, no noise, + ADS ×10",
-    "gutig": "Gütig λ×1, nearest spike",
-    "triplet": "triplet (Pfister & Gerstner, All-to-All), sliding threshold",
+    "gutig": "Gütig (alpha_eff = 1.05)",
+    "triplet": "triplet, hippocampal fit (Pfister & Gerstner; Wang et al. 2005), sliding threshold",
+    "triplet_vis": "triplet, visual-cortex fit (Pfister & Gerstner; Sjöström et al. 2001), sliding threshold",
     "calcium": "calcium (Graupner–Brunel)",
 }
 

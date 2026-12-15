@@ -8,6 +8,10 @@ Reads
                                     data/exp022-rate_penalty_training/ when torch is installed,
                                     otherwise from part 4's record (w_0s), which part 7 checked to be
                                     bit-identical to it.
+                                    COBA + inhibition (coba_inh, 15 Dec 2026): exp171's 25-Hz student,
+                                    data/5_rule_comparison/networks/coba_inh__rt25hz__seed42.npz
+                                    (networks.unpack_exp171); its ADS goals come from part 5's own frozen
+                                    run (0-50 s), since parts 4 and 7 never ran it.
     the networks' protocol          dt, presentation, input rate, synaptic time constants
                                     (cell-configurations.json) and the E cell's constants
     MNIST (official test set)       snnlab's loader when snnlab is installed; otherwise the local copy
@@ -46,9 +50,12 @@ PART7 = DATA4 / "7_steady"  # <net>.npz/.json summaries, weights/, cache/full/<n
 EXPORT = FOLDER / "data" / "exp022-rate_penalty_training"
 MNIST_CACHE = DATA / "mnist" / "mnist_test.npz"
 
-NETWORKS = ("ping", "coba")
-LABELS = {"ping": "PING", "coba": "COBA"}
-CELLS = {"ping": "ping__rt25hz__seed42", "coba": "coba__rt25hz__seed42"}
+NETWORKS = ("ping", "coba", "coba_inh")
+LABELS = {"ping": "PING", "coba": "COBA", "coba_inh": "COBA + inhibition"}
+CELLS = {"ping": "ping__rt25hz__seed42", "coba": "coba__rt25hz__seed42"}  # exp022's cells (coba_inh: below)
+COBA_INH_CELL = "coba_inh__rt25hz__seed42"
+COBA_INH_NPZ = DATA / "networks" / f"{COBA_INH_CELL}.npz"  # networks.unpack_exp171()
+PART5_FROZEN_FIRST = DATA / "runs" / "cache" / "full" / "{network}" / "frozen__0-50s.npz"  # run_plasticity's
 N_INPUT, N_E, N_I = 784, 1024, 256
 SIZES = {"E": N_E, "I": N_I}
 
@@ -65,7 +72,10 @@ E_CELL = dict(capacitance_nf=1.0, leak_us=0.05, tau_mem_ms=20.0, resting_mv=-65.
 
 
 def load_protocol(network="ping"):
-    """The simulation settings of a trained network (exp022's cell configuration)."""
+    """The simulation settings of a trained network (exp022's cell configuration; coba_inh: COBA's, exp171's
+    recipe, with no I cells and the artificial inhibition's GABA time constant, also 6 ms)."""
+    if network == "coba_inh":
+        return dict(load_protocol("coba"), network=network, cell=COBA_INH_CELL)
     conf = json.loads((EXPORT / "cell-configurations.json").read_text())[CELLS[network]]
     contract = conf["campaign_resolved_parameters"]["scientific_contract"]
     dyn = contract["dynamics"]
@@ -88,8 +98,11 @@ def load_trained_weights(network, *, source="auto"):
     """The trained X -> E matrix, float64 [784 inputs, 1024 E cells] in uS (runtime layout).
 
     source: "export" (needs torch), "part4" (part 4's record) or "auto" (export if torch imports).
-    Negative entries are clipped to 0, as the networks do (Dale's law).
+    Negative entries are clipped to 0, as the networks do (Dale's law). coba_inh: its npz (NumPy only).
     """
+    if network == "coba_inh":
+        with np.load(COBA_INH_NPZ) as d:
+            return np.clip(d["input_to_E"].astype(np.float64), 0, None)
     if source in ("auto", "export"):
         try:
             import torch
@@ -187,7 +200,21 @@ def pixel_rates(pixels, input_rate_hz):
 
 
 def load_ads_goals(network):
-    """Each E cell's rate (Hz) in the frozen network's first 50 s: ADS's goals in parts 4-7."""
+    """Each E cell's rate (Hz) in the frozen network's first 50 s: ADS's goals in parts 4-7.
+
+    coba_inh: from part 5's own frozen run, its first segment (0-50 s; the same stream and input spikes as part 4's
+    0-50 s); run_plasticity.py makes it before any plastic run (prepare)."""
+    if network == "coba_inh":
+        path = Path(str(PART5_FROZEN_FIRST).format(network=network))
+        if not path.exists():
+            raise FileNotFoundError(f"{path} is missing: the frozen COBA + inhibition network's first 50 s sets its "
+                                    "goals; run run_plasticity.py --prepare --networks coba_inh first")
+        with np.load(path) as d:
+            counts = d["per_cell_E"].astype(np.float64)
+            seconds = len(counts) * float(d["presentation_ms"]) / 1000
+        if abs(seconds - 50.0) > 1e-9:
+            raise ValueError(f"{path} holds {seconds:g} s, not 50 s")
+        return counts.sum(axis=0) / seconds
     path = PART7 / f"{network}.npz"
     if path.exists():
         with np.load(path) as d:

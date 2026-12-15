@@ -14,25 +14,36 @@ Section 0   the networks and the two TARGET WEIGHTS every STDP variant is built 
             w_info = the w at which n(w) = N, with n(w) the fewest spikes of weight w, spread over Dt,
                      that fire the E cell from rest (spikes_needed). n(w) w = G(Dt) ~ 0.20 uS for
                      Dt = 14.4 ms, so w_info ~ G(Dt) / N (calibration notebook, Figures 2-4)
+
+THE UNIVERSAL COMPARISON (the matching, 11 Dec 2026; plasticity_matching.ipynb, rule_equations.pdf)
+            Every rule: All-to-All interactions (PAIRING), Bi & Poo's window time constants (tau_plus = 16.8 ms,
+            tau_minus = 33.7 ms), and at its target weight w_t the same per-pair window (matched_window):
+                Delta w / w_t = +STDP_P e^(-Dt / tau_plus) (Dt > 0),  -STDP_D e^(Dt / tau_minus) (Dt < 0)
+            STDP_P, STDP_D = K_STDP x (the equal-area window closest to Bi & Poo's per-pair change; bp_balanced):
+            10.08 % and 5.03 % at K_STDP = 10. Equal areas: w_t is every pair rule's equilibrium under uncorrelated
+            firing. The triplet rule meets the window as its mean window at its cell's goal rate.
 Section 1   van Rossum (2000): STDP without noise, with and without ADS x10 (K_ADS; x100 until 11 Dec 2026)
-Section 2   Gütig (2003): lambda x1, nearest-spike pairing
+Section 2   Gütig (2003): the paper's area ratio alpha_eff = 1.05, mu solved for the equilibrium at the target
 Section 3   the triplet rule of Pfister & Gerstner (2006): their tables (both data sets, All-to-All and Nearest-Spike,
-            full and minimal) and the data they fitted; the runs take the visual-cortex All-to-All minimal fit's time
-            constants, a sliding threshold per E cell, A2- matched to van Rossum's step, and A3+ so that each cell's
-            input drive does not drift at its own frozen rate (calibration notebook, Figures 9-11)
+            full and minimal) and the data they fitted; the runs take two All-to-All minimal fits (TRIPLET_FITS:
+            hippocampal and visual cortex), A2- matched, A3+ per E cell so that its input drive does not drift at its
+            own frozen rate, and a sliding threshold per E cell with tau_r set by the rate loop's stability
 Appendix    Graupner & Brunel (2012): calcium, two fitted sets (part 5's third rule until 11 Dec 2026; its runs
             are done and stay in the records). calcium_fit: fitted to one pair of spikes. calcium_rates: keeps the
-            paper's behaviour under rates and scales up its response to a pair.
-Variants    the runs: {vr, vr_ads, gutig, triplet} x {w_star, w_info}, in PING and COBA (+ the calcium runs)
+            paper's behaviour under rates and scales up its response to a pair (both against the window from before the matching,
+            figure1_target).
+Variants    the runs: {vr, vr_ads, gutig} x {w_star, w_info} and the triplet rule's two fits at w_star, in PING, COBA and
+            COBA + inhibition (RUN; triplet_hip__w_info is defined but optional; + the calcium runs of the appendix)
 
-The scaling determinant (calibration notebook, Figure 5): ONE PAIR OF SPIKES. At its target weight every
-pair-based STDP variant changes a weight by +c_d K(Dt) (pre before post) and -c_d K(Dt) (post before pre),
-relative to that weight, with c_d = 0.03 (van Rossum's 0.003 x 10) and K = exp(-|Dt| / 20 ms). Gütig's lambda
-is set so that his depression per pair at the target equals van Rossum's. The triplet rule has no
-potentiation from a lone pair (the minimal model: A2+ = 0), so only its depression can be matched per pair
-(A2- = c_d w_t, TRIPLET_SIZE = "peak"); its potentiation is set by the balance under rates instead. So every
-rule moves a weight by the same amount per post-before-pre pair; they differ in what they do with many pairs,
-with bursts and with rates.
+COBA + inhibition (coba_inh, 15 Dec 2026): exp171's student. Every formula above applies to it unchanged: its own trained
+X -> E weights give w*, its own frozen run (0-50 s, part 5's) gives the active cells and the ADS and triplet goals, and
+the window for w_info is PING's gamma cycle, as for COBA. Its w_info is known only after that frozen run, so EXPECTED
+holds None for it until it is pinned (assert_targets then checks w* only).
+
+So every rule moves a weight at its target by the same amount per pair, with the same time course, and every pair
+counts the same way; they differ only in how the window changes with the weight (van Rossum: additive potentiation,
+multiplicative depression; Gütig: (1 - w)^mu and w^mu; triplet: none) and with the postsynaptic rate and spike
+pattern (triplet), and in homeostasis (ADS, the triplet's sliding threshold).
 
 Everything is computed from the trained weights and MNIST (data_io); `print_tables()` prints it all.
 Only NumPy (and SciPy for the calcium fits of the appendix) is needed.
@@ -72,11 +83,13 @@ def gamma_period_ms():
 
 
 WINDOW_MS = gamma_period_ms()  # the window for w_info: one PING gamma cycle (both networks)
-K_STDP = 10.0  # both STDP rules run 10x faster than van Rossum's paper (part 4's choice, kept)
+K_STDP = 10.0  # every STDP rule runs 10x faster than biology (Bi & Poo's per-pair change since the matching (11 Dec 2026); part 4's factor)
 K_ADS = 10.0  # ADS runs 10x faster than the paper, as the STDP rules (11 Dec 2026; x100 before, part 4's choice)
 EXPECTED = {  # checked by check(); recomputed from the weights and MNIST every time
     "ping": dict(w_star=0.0352523, w_info=0.00607323),
     "coba": dict(w_star=0.0239296, w_info=0.0255569),
+    # w_info: None until the frozen run's goals exist on the machine that runs part 5 (then pin the printed value)
+    "coba_inh": dict(w_star=0.0315797, w_info=None),
 }
 
 
@@ -259,22 +272,86 @@ def target_weight(network, target):
     return w_star(network) if target == "w_star" else w_info(network)
 
 
-def assert_targets(rtol=1e-4):
-    """Stop if a recomputed target differs from EXPECTED by more than rtol."""
-    for (net, t), (value, diff) in check().items():
+def assert_targets(rtol=1e-4, networks=None):
+    """Stop if a recomputed target differs from EXPECTED by more than rtol (networks: all by default)."""
+    for (net, t), (value, diff) in check(networks).items():
         if not np.isfinite(value) or (diff is not None and diff > rtol):
             raise RuntimeError(f"{net} {t} = {value} differs from parameters.EXPECTED ({diff})")
 
 
-def check():
+def check(networks=None):
     """Recompute the targets and compare them with EXPECTED (relative difference)."""
     out = {}
-    for net in NETWORKS:
+    for net in NETWORKS if networks is None else networks:
         for t in TARGETS:
             expected = EXPECTED[net][t]
             value = target_weight(net, t)
             out[(net, t)] = (value, None if expected is None else abs(value / expected - 1))
     return out
+
+
+# ===========================================================================
+# The universal comparison (the matching, 11 Dec 2026): one window, one interaction, one speed
+# ===========================================================================
+
+# Bi & Poo (2001), Annu. Rev. Neurosci. 24:139-166, Fig. 1: their 1998 data (cultured hippocampal neurons, EPSC
+# change after 60 pre-post pairs at 1 Hz) fitted with Delta W = A e^(-|Dt| / tau) on each side. Van Rossum et al.
+# (2000) quote the same two time constants (17 +- 9 ms, 34 +- 13 ms) and take 20 ms for both "for simplicity"; Pfister &
+# Gerstner (2006) take these exact values. The raw points of Bi & Poo's 1998 Fig. 7 are not in this folder: the fit is
+# the target (plasticity_matching.ipynb), with Wang et al.'s (2005) +-10 ms pairs from the same lab as a check.
+BI_POO_2001 = dict(A_plus=0.777, A_minus=0.273, tau_plus_ms=16.8, tau_minus_ms=33.7, pairs=60, freq_hz=1.0)
+TAU_PLUS_MS, TAU_MINUS_MS = BI_POO_2001["tau_plus_ms"], BI_POO_2001["tau_minus_ms"]  # every rule (rules.TAU_*_MS)
+PAIRING = rules.PAIRING  # "all_to_all": every rule (plasticity_matching.ipynb, Figure M3)
+assert (TAU_PLUS_MS, TAU_MINUS_MS) == (rules.TAU_PLUS_MS, rules.TAU_MINUS_MS)
+
+
+def bp_window(dt_ms, *, total=True):
+    """Bi & Poo's fitted window, relative change: after the 60 pairs (total=True, their Delta W) or per pair
+    (total=False, bp_per_pair's amplitudes). dt = t_post - t_pre (ms); dt = 0 gives 0."""
+    dt_ms = np.asarray(dt_ms, float)
+    a_p, a_m = (BI_POO_2001["A_plus"], BI_POO_2001["A_minus"]) if total else bp_per_pair()
+    return np.where(dt_ms > 0, a_p * np.exp(-dt_ms / TAU_PLUS_MS),
+                    np.where(dt_ms < 0, -a_m * np.exp(dt_ms / TAU_MINUS_MS), 0.0))
+
+
+BP_READING = "compound"  # how one pair's change is read from the 60 pairs' (bp_per_pair)
+
+
+def bp_per_pair(reading=None):
+    """Bi & Poo's per-pair change at Dt -> 0. "compound" (part 5's): the 60 pairs act independently and compound,
+    (1 + a+)^60 = 1 + A+ and (1 - a-)^60 = 1 - A-: a+ = 0.963 %, a- = 0.530 % (Graupner et al. 2016 use 0.0096 and
+    0.0053). "linear": the 60 pairs' change divided by 60, as van Rossum et al. (2000) read it: a+ = 1.295 %,
+    a- = 0.455 %. The equal-area window closest to either is almost the same (bp_balanced: 1.008 / 0.503 % against
+    1.040 / 0.518 %)."""
+    n = BI_POO_2001["pairs"]
+    if (reading or BP_READING) == "linear":
+        return BI_POO_2001["A_plus"] / n, BI_POO_2001["A_minus"] / n
+    return (1 + BI_POO_2001["A_plus"]) ** (1 / n) - 1, 1 - (1 - BI_POO_2001["A_minus"]) ** (1 / n)
+
+
+def bp_balanced(reading=None):
+    """The per-pair window closest to Bi & Poo's whose two lobes have equal areas, p tau_plus = d tau_minus
+    (least squares on the relative error of both peaks). Equal areas: a synapse at its target weight that meets
+    uncorrelated firing (All-to-All) neither grows nor shrinks, so the target is every rule's equilibrium.
+    -> p = 1.008 %, d = 0.503 % per pair (Bi & Poo, compounded: 0.963 %, 0.530 %; their own areas differ by 10 %)."""
+    a_p, a_m = bp_per_pair(reading)
+    r = TAU_MINUS_MS / TAU_PLUS_MS
+    d = (r / a_p + 1 / a_m) / ((r / a_p) ** 2 + (1 / a_m) ** 2)
+    return dict(p=r * d, d=d, bp_plus=a_p, bp_minus=a_m)
+
+
+BP_MATCH = bp_balanced()
+STDP_P = K_STDP * BP_MATCH["p"]  # relative potentiation per pair at the target weight, Dt -> 0 (x10: 10.08 %)
+STDP_D = K_STDP * BP_MATCH["d"]  # relative depression per pair at the target weight, Dt -> 0 (x10: 5.03 %)
+
+
+def matched_window(dt_ms):
+    """THE matched window: the relative change per pair at the target weight, +STDP_P e^(-Dt / 16.8 ms) for Dt > 0
+    and -STDP_D e^(Dt / 33.7 ms) for Dt < 0 (Bi & Poo's shape, equal areas, x K_STDP). Van Rossum and Gütig meet it
+    at their target weight; the triplet rule meets it as its mean window at its cell's goal rate."""
+    dt_ms = np.asarray(dt_ms, float)
+    return np.where(dt_ms > 0, STDP_P * np.exp(-dt_ms / TAU_PLUS_MS),
+                    np.where(dt_ms < 0, -STDP_D * np.exp(dt_ms / TAU_MINUS_MS), 0.0))
 
 
 # ===========================================================================
@@ -285,25 +362,27 @@ PAPER_VR = dict(
     c_p_us=7e-6,  # 7 pS potentiation per pair
     c_d=0.003,  # relative depression per pair
     sigma=0.015,  # multiplicative noise
-    tau_ms=20.0,
+    tau_ms=20.0,  # both sides ("the asymmetry is not essential"; Bi & Poo: 17 and 34 ms)
     w_max_us=None,  # no upper bound
-    pairing="nearest spike",
+    pairing="first event after each spike (restricted)",
 )
 PAPER_ADS = dict(tau_rate_ms=1e5, beta=4e-5, gamma=1e-7, goal_hz=20.0)  # beta /s/Hz, gamma /s^2/Hz
 VR_CAP = 4.0  # safety cap: 4 x the largest trained weight (the paper needs none)
 
 
 def vanrossum(network, target):
-    """van Rossum's STDP as part 5 runs it: no noise, nearest spike, fixed point at the target."""
+    """van Rossum's STDP as part 5 runs it since the matching (11 Dec 2026): no noise, All-to-All, Bi & Poo's time constants, and at the
+    target weight the matched window: c_d = STDP_D (relative depression, the paper's form) and c_p = STDP_P w_t
+    (additive potentiation). Under uncorrelated firing it settles at c_p tau_plus / (c_d tau_minus) = w_t."""
     w_t = target_weight(network, target)
-    c_d = PAPER_VR["c_d"] * K_STDP
     return dict(
-        c_d=c_d,
-        c_p_us=c_d * w_t,  # c_p / c_d = w_target: the fixed point under uncorrelated pairs
+        c_d=STDP_D,
+        c_p_us=STDP_P * w_t,
         sigma=0.0,  # no noise (part 5's choice)
-        tau_ms=PAPER_VR["tau_ms"],
+        tau_plus_ms=TAU_PLUS_MS,
+        tau_minus_ms=TAU_MINUS_MS,
         w_max_us=VR_CAP * w_max_trained(network),
-        pairing=rules.PAIRING,
+        pairing=PAIRING,
         target=target,
         w_target_us=w_t,
     )
@@ -324,7 +403,7 @@ def ads():
 # ===========================================================================
 
 PAPER_GUTIG = dict(
-    alpha=1.05,  # their main value
+    alpha=1.05,  # their main value: depression / potentiation (one time constant, so also the ratio of the areas)
     tau_ms=20.0,
     mu="0 to 1 (swept)",
     lam=1e-3,  # the linear Poisson neuron (Fig. 2A); 3e-3 for mu = 0
@@ -334,28 +413,34 @@ PAPER_GUTIG = dict(
 
 
 def gutig(network, target, lam_factor=1.0):
-    """Gütig's rule as part 5 runs it: alpha = 1.05, mu puts his fixed point at the target, lambda x1
-    matches van Rossum's depression per pair at the target, nearest-spike pairing."""
+    """Gütig's rule as part 5 runs it since the matching (11 Dec 2026): All-to-All, Bi & Poo's time constants, the paper's ratio of the
+    depression and potentiation AREAS alpha_eff = alpha tau_minus / tau_plus = 1.05 (so alpha = 1.05 x 16.8 / 33.7 on
+    the amplitudes), mu so that his equilibrium 1 / (1 + alpha_eff^(1/mu)) is the target, and lambda so that at the
+    target his depression per pair is STDP_D w_t (then his potentiation per pair there is STDP_P w_t: the matched
+    window)."""
     w_t = target_weight(network, target)
     w_max = w_max_trained(network)
     w_hat = w_t / w_max
-    alpha = PAPER_GUTIG["alpha"]
+    alpha_eff = PAPER_GUTIG["alpha"]
+    alpha = alpha_eff * TAU_PLUS_MS / TAU_MINUS_MS
     if not 0 < w_hat < 0.5:
-        raise ValueError(f"{network} {target}: Gütig's fixed point needs w_target / w_max < 0.5 (is {w_hat:.3f})")
-    mu = math.log(alpha) / math.log((1 - w_hat) / w_hat)  # 1 / (1 + alpha^(1/mu)) = w_hat
-    c_d = PAPER_VR["c_d"] * K_STDP
-    lam = c_d * w_t / (alpha * w_max * w_hat**mu)  # alpha lam w_max w_hat^mu = c_d w_target
-    return dict(lam=lam * lam_factor, lam_factor=lam_factor, alpha=alpha, mu=mu, tau_ms=PAPER_GUTIG["tau_ms"],
-                w_max_us=w_max, w_hat_target=w_hat, pairing=rules.PAIRING, target=target, w_target_us=w_t)
+        raise ValueError(f"{network} {target}: Gütig's equilibrium needs w_target / w_max < 0.5 (is {w_hat:.3f})")
+    mu = math.log(alpha_eff) / math.log((1 - w_hat) / w_hat)  # 1 / (1 + alpha_eff^(1/mu)) = w_hat
+    lam = STDP_D * w_t / (alpha * w_max * w_hat**mu)  # alpha lam w_max w_hat^mu = STDP_D w_target
+    return dict(lam=lam * lam_factor, lam_factor=lam_factor, alpha=alpha, alpha_eff=alpha_eff, mu=mu,
+                tau_plus_ms=TAU_PLUS_MS, tau_minus_ms=TAU_MINUS_MS, w_max_us=w_max, w_hat_target=w_hat,
+                pairing=PAIRING, target=target, w_target_us=w_t)
 
 
 # ===========================================================================
-# The scaling determinant, shared by every rule
+# The 11 Dec 2026 matching window (used only by the calcium appendix's fits, which are done)
 # ===========================================================================
 
 
 def figure1_target(dt_ms):
-    """The scaling determinant: relative change per pair at the target weight, +-c_d K(Dt)."""
+    """The window part 5 matched to before the matching (11 Dec 2026) (van Rossum at his target with the paper's 20 ms on both sides,
+    +-c_d K(Dt), c_d = 0.003 x 10). Kept only because the calcium appendix was fitted to it; the rules now meet
+    matched_window."""
     dt_ms = np.asarray(dt_ms, float)
     c_d = PAPER_VR["c_d"] * K_STDP
     k = np.exp(-np.abs(dt_ms) / PAPER_VR["tau_ms"])
@@ -427,18 +512,27 @@ WANG_2005 = {
 # Gjorgjieva et al. (2011) use the visual-cortex All-to-All minimal row, but their text gives A3+ = 7.1e-3 and
 # A2- = 6.5e-3, the other way round from Pfister & Gerstner's Table 3. Part 5 uses Pfister & Gerstner's tables.
 
-TRIPLET_DATA = "visual"  # which of Pfister & Gerstner's fits the runs take their time constants from (MNIST -> cortex)
-TRIPLET_MODEL = "minimal"  # "minimal" (A2+ = 0, A3- = 0 for the visual cortex) or "full"
-TRIPLET_PAIRING = "all_to_all"  # "all_to_all" (each spike adds to its traces) or "nearest" (each spike resets them to 1)
-TRIPLET_SIZE = "peak"  # A2- against van Rossum's step: "peak" (3 % at Dt -> 0), "area" (same area), "gamma_area"
-TRIPLET_SLIDE = dict(p=2.0, tau_r_ms=5000.0)  # the sliding threshold on A2+- (p = 0: none); tau_r: Gjorgjieva et al.'s
+# The two triplet rules part 5 runs since the matching (11 Dec 2026): Pfister & Gerstner's All-to-All MINIMAL fits to each data set, so
+# each keeps the paper's time constants and its ratios A2+ / A2- and A3- / A2- (A3- = 0 in both). The hippocampal fit
+# is to Wang et al. (2005), the same culture system (Bi's lab) as the window every rule is matched to; it potentiates
+# on lone pairs (A2+ > 0, tau_y = 40 ms). The visual-cortex fit is to Sjöström et al. (2001): no potentiation from
+# lone pairs (A2+ = 0), all of it from the triplet term (tau_y = 114 ms), so it depends most on the rate.
+TRIPLET_FITS = {
+    "hip": dict(data="hippocampal", model="minimal", label="hippocampal culture (Wang et al. 2005)"),
+    "vis": dict(data="visual", model="minimal", label="visual cortex (Sjöström et al. 2001)"),
+}
+# The sliding threshold (Pfister & Gerstner's BCM section): s_j = (nu_bar_j / goal_j)^p on A2+ and A2-, p = 2 (their
+# Fig. 7). Its sensor's time constant per cell, tau_r_j = 1 / (gain kappa_j) (triplet_tau_r): the rate loop of cell j
+# is then stable as long as its rate rises less than gain-fold steeply with its input drive (plasticity_matching.ipynb,
+# Figure M7); kept between tau_r_min and tau_r_max (ms).
+TRIPLET_SLIDE = dict(p=2.0, gain=3.0, tau_r_min_ms=50.0, tau_r_max_ms=1e5)
 TRIPLET_GOAL_FLOOR_HZ = ACTIVE_HZ  # a silent cell's goal is raised to 1 Hz (A3+ grows as 1 / goal)
 TRIPLET_BALANCE = "inputs"  # A3+ per cell: "inputs" (its own inputs, as they drive it) or "mean" (one input at triplet_pre_hz)
 
 
-def pg_row(pairing=None, model=None, data=None):
+def pg_row(pairing=None, model="minimal", data="hippocampal"):
     """One row of Pfister & Gerstner's Tables 3-4 (a dict; tau_x None for the minimal models)."""
-    return dict(PG_TABLES[data or TRIPLET_DATA][(pairing or TRIPLET_PAIRING, model or TRIPLET_MODEL)])
+    return dict(PG_TABLES[data][(pairing or PAIRING, model)])
 
 
 def pg_config(pairing, model, data):
@@ -475,20 +569,6 @@ def pg_fit(pairing, model, data):
     return dict(E=e, E_paper=pg_row(pairing, model, data)["E"], names=names, data=exp_dw, sem=sem, model=model_dw)
 
 
-def triplet_size_factor(size=TRIPLET_SIZE, window_ms=WINDOW_MS):
-    """A2- / (c_d w_t): how the triplet's depression window e^(Dt / 33.7 ms) is matched to van Rossum's
-    c_d w_t e^(Dt / 20 ms). "peak": the same step at Dt -> 0 (3 % of w_t); "area": the same area over all Dt
-    (20 / 33.7); "gamma_area": the same area within one gamma cycle (|Dt| < WINDOW_MS)."""
-    tau, tau_m = PAPER_VR["tau_ms"], PG_TAU_MINUS_MS
-    if size == "peak":
-        return 1.0
-    if size == "area":
-        return tau / tau_m
-    if size == "gamma_area":
-        return tau * (1 - math.exp(-window_ms / tau)) / (tau_m * (1 - math.exp(-window_ms / tau_m)))
-    raise ValueError(f"unknown size rule {size!r}")
-
-
 def triplet_pre_hz(network="ping"):
     """The rate of the input behind a typical input spike into a firing cell: the mean rate of the inputs of the existing
     synapses onto the cells that fire, each weighted by the spikes it sends them (PING 8.9 Hz, COBA 9.0 Hz; the mean
@@ -502,8 +582,8 @@ def triplet_a3(network, base, goals, *, balance=None):
     """A3+ per E cell, given the rule's other amplitudes and time constants (base: a rules.triplet_stdp dict): the drift
     under independent Poisson firing, with the cell at its goal and the sliding threshold's sensor there, is zero.
     balance "inputs": summed over the cell's own existing inputs (each at its mean rate r_i), each weighted by r_i, i.e.
-    the cell's mean input drive sum_i w_i r_i does not drift (with Nearest-Spike interactions a busy input's threshold
-    differs from a quiet one's, Figure 9c; with All-to-All it does not). "mean": one input at triplet_pre_hz. Cells
+    the cell's mean input drive sum_i w_i r_i does not drift. "mean": one input at triplet_pre_hz. With All-to-All and
+    A3- = 0 (both of part 5's fits) the two are the same: the balance does not depend on the input rate. Cells
     without an input that fires get the "mean" value."""
     balance = TRIPLET_BALANCE if balance is None else balance
     goals = np.asarray(goals, float)
@@ -527,38 +607,72 @@ def triplet_goals(network):
     return np.maximum(io.load_ads_goals(network).astype(np.float64), TRIPLET_GOAL_FLOOR_HZ)
 
 
-def triplet(network, target, *, pairing=None, model=None, data=None, size=TRIPLET_SIZE, slide=None,
-            balance=TRIPLET_BALANCE):
-    """Pfister & Gerstner's triplet rule as part 5 runs it.
+def triplet_kappa(network, cfg, goals, *, rel=1e-4):
+    """kappa_j (1/s): how fast cell j's input drive D_j = sum_i w_ij r_i grows under the triplet rule per unit relative
+    rate error x = nu_j / goal_j - 1, at the goal with the sensor there (independent Poisson firing, the trained
+    weights): d ln D_j / dt = kappa_j x for small x. With All-to-All, A3- = 0: kappa_j = goal_j (A2- tau_minus - A2+
+    tau_plus) sum_i r_i^2 / sum_i w_ij r_i. The sensor enters as -p kappa_j y (y = nu_bar_j / goal_j - 1), so the loop
+        dx/dt = gamma kappa (x - p y),   dy/dt = (x - y) / tau_r
+    (gamma = d ln nu / d ln D, the cell's rate gain) is stable iff tau_r < 1 / (gamma kappa) (p > 1).
+    cfg: a rules.triplet_stdp dict with A3+ per cell."""
+    goals = np.asarray(goals, float)
+    r = mean_pixel_rates()
+    w = trained(network)
+    drive = (w > 0) * r[:, None]
 
-    From their fit (pg_row: TRIPLET_DATA, TRIPLET_MODEL, TRIPLET_PAIRING): the interaction (All-to-All or Nearest-Spike),
-    the time constants tau_plus, tau_minus, tau_x, tau_y, and the ratios A2+ / A2- and A3- / A2- (0 in the visual
-    minimal models). Part 5's own: A2- = c_d w_t x triplet_size_factor, so per post-before-pre pair it depresses as van
-    Rossum does at his target (3 % of w_t at Dt -> 0 for "peak"); A3+ per E cell (triplet_a3), so that under
-    independent Poisson firing, with the cell at its goal and the sliding threshold's sensor there, its input drive
-    does not drift: every cell starts at its BCM threshold, as van Rossum and Gütig start at their fixed point. The
-    rule is additive (no weight dependence); w_max is van Rossum's safety cap."""
-    pairing, model, data = pairing or TRIPLET_PAIRING, model or TRIPLET_MODEL, data or TRIPLET_DATA
-    row = pg_row(pairing, model, data)
+    def drift(nu):
+        t = rules.triplet_rate_terms(cfg, r[:, None], nu[None, :])
+        a3 = np.broadcast_to(cfg["a3_plus"], goals.shape)
+        per = cfg["a2_plus"] * t["U2"] + a3[None, :] * t["U3"] - cfg["a2_minus"] * t["D2"] - cfg["a3_minus"] * t["D3"]
+        return (drive * per).sum(axis=0)  # d D_j / dt (uS Hz / s)
+
+    d_drift = (drift(goals * (1 + rel)) - drift(goals * (1 - rel))) / (2 * rel)
+    d_now = (w * r[:, None]).sum(axis=0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(d_now > 0, d_drift / d_now, 0.0)
+
+
+def triplet_tau_r(kappa, slide=None):
+    """The sliding threshold's time constant per cell (ms): 1 / (gain kappa_j), within [tau_r_min, tau_r_max]."""
+    slide = dict(TRIPLET_SLIDE, **(slide or {}))
+    kappa = np.asarray(kappa, float)
+    with np.errstate(divide="ignore"):
+        tau = np.where(kappa > 0, 1000.0 / (slide["gain"] * kappa), np.inf)
+    return np.clip(tau, slide["tau_r_min_ms"], slide["tau_r_max_ms"])
+
+
+def triplet(network, target, *, kind="hip", slide=None, balance=TRIPLET_BALANCE):
+    """Pfister & Gerstner's triplet rule as part 5 runs it since the matching (11 Dec 2026).
+
+    From their All-to-All minimal fit (TRIPLET_FITS[kind]): tau_y, and the ratios A2+ / A2- and A3- / A2- (0). Every
+    rule's: All-to-All, tau_plus = 16.8 ms, tau_minus = 33.7 ms (also the paper's), A2- = STDP_D w_t (the matched
+    window's depression). Part 5's own: A3+ per E cell (triplet_a3), so that under independent Poisson firing with the
+    cell at its goal (and the sensor there) its input drive does not drift; then its mean window at the goal rate is
+    the matched window (A2+ + A3+ goal tau_y = STDP_P w_t). The sliding threshold's tau_r per cell (triplet_tau_r).
+    Additive (no weight dependence); w_max is van Rossum's safety cap."""
+    fit = TRIPLET_FITS[kind]
+    row = pg_row(PAIRING, fit["model"], fit["data"])
     slide = dict(TRIPLET_SLIDE, **(slide or {}))
     w_t = target_weight(network, target)
-    c_d = PAPER_VR["c_d"] * K_STDP
-    a2m = c_d * w_t * triplet_size_factor(size)
+    a2m = STDP_D * w_t
     a2p = a2m * row["a2_plus"] / row["a2_minus"]
     a3m = a2m * row["a3_minus"] / row["a2_minus"]
     goals = triplet_goals(network)
-    base = dict(a2_plus_us=a2p, a3_plus_us=0.0, a2_minus_us=a2m, a3_minus_us=a3m, tau_plus_ms=PG_TAU_PLUS_MS,
-                tau_minus_ms=PG_TAU_MINUS_MS, tau_x_ms=row["tau_x_ms"] or 100.0, tau_y_ms=row["tau_y_ms"], pairing=pairing)
+    base = dict(a2_plus_us=a2p, a3_plus_us=0.0, a2_minus_us=a2m, a3_minus_us=a3m, tau_plus_ms=TAU_PLUS_MS,
+                tau_minus_ms=TAU_MINUS_MS, tau_x_ms=row["tau_x_ms"] or 100.0, tau_y_ms=row["tau_y_ms"], pairing=PAIRING)
     a3 = triplet_a3(network, rules.triplet_stdp(base), goals, balance=balance)
+    kappa = triplet_kappa(network, rules.triplet_stdp(dict(base, a3_plus_us=a3)), goals)
+    tau_r = triplet_tau_r(kappa, slide)
     return dict(
         base,
         a3_plus_us=[float(x) for x in a3],  # one per E cell
         slide_p=float(slide["p"]),
-        tau_r_ms=float(slide["tau_r_ms"]),
+        slide_gain=float(slide["gain"]),
+        tau_r_ms=[float(x) for x in tau_r],  # one per E cell
         goals_hz=[float(g) for g in goals],
         w_max_us=VR_CAP * w_max_trained(network),
-        source=f"Pfister & Gerstner (2006), {data}, {pairing.replace('_', '-')}, {model}",
-        size=size,
+        kind=kind,
+        source=f"Pfister & Gerstner (2006), {fit['data']}, All-to-All, {fit['model']}",
         balance=balance,
         pre_hz=triplet_pre_hz(network),
         target=target,
@@ -581,21 +695,27 @@ VARIANTS = {
                        label="van Rossum, no noise, no ADS — w*"),
     "vr_ads__w_star": dict(rule="vanrossum", target="w_star", homeostasis="cell",
                            label=f"van Rossum, no noise, + {ADS_LABEL} — w*"),
-    "gutig__w_star": dict(rule="gutig", target="w_star", label="Gütig λ×1, nearest spike — w*"),
-    "triplet__w_star": dict(rule="triplet", target="w_star", label="triplet (Pfister & Gerstner, All-to-All), sliding threshold — w*"),
+    "gutig__w_star": dict(rule="gutig", target="w_star", label="Gütig — w*"),
+    "triplet_hip__w_star": dict(rule="triplet", kind="hip", target="w_star",
+                                label="triplet, hippocampal fit, sliding threshold — w*"),
+    "triplet_vis__w_star": dict(rule="triplet", kind="vis", target="w_star",
+                                label="triplet, visual-cortex fit, sliding threshold — w*"),
     "vr__w_info": dict(rule="vanrossum", target="w_info", homeostasis="none",
                        label="van Rossum, no noise, no ADS — w_info"),
     "vr_ads__w_info": dict(rule="vanrossum", target="w_info", homeostasis="cell",
                            label=f"van Rossum, no noise, + {ADS_LABEL} — w_info"),
-    "gutig__w_info": dict(rule="gutig", target="w_info", label="Gütig λ×1, nearest spike — w_info"),
-    "triplet__w_info": dict(rule="triplet", target="w_info", label="triplet (Pfister & Gerstner, All-to-All), sliding threshold — w_info"),
+    "gutig__w_info": dict(rule="gutig", target="w_info", label="Gütig — w_info"),
+    # defined, not in RUN: the triplet rule has no weight equilibrium, so w_info only sets its step size
+    "triplet_hip__w_info": dict(rule="triplet", kind="hip", target="w_info",
+                                label="triplet, hippocampal fit, sliding threshold — w_info step size"),
     # appendix: the calcium rule (runs done; kept in the records)
     "calcium_fit": dict(rule="calcium", set="fit", label="calcium, fitted to one pair (appendix)"),
     "calcium_rates": dict(rule="calcium", set="rates", label="calcium, the paper's rate behaviour, pair peak 3 % (appendix)"),
     "calcium_paper": dict(rule="calcium", set="paper", label="calcium, paper's cortical set (reference only)"),
 }
-RUN = ("vr__w_star", "vr_ads__w_star", "gutig__w_star", "triplet__w_star",
-       "vr__w_info", "vr_ads__w_info", "gutig__w_info", "triplet__w_info")
+RUN = ("vr__w_star", "vr_ads__w_star", "gutig__w_star", "triplet_hip__w_star", "triplet_vis__w_star",
+       "vr__w_info", "vr_ads__w_info", "gutig__w_info")
+RUN_OPTIONAL = ("triplet_hip__w_info",)  # run with --variants triplet_hip__w_info
 RUN_APPENDIX = ("calcium_fit", "calcium_rates")  # not run by default; their saved runs stay in the records
 # The colours and line styles of every variant are in style.py (one place for every figure).
 
@@ -619,7 +739,7 @@ def variant_params(network, variant):
     elif spec["rule"] == "gutig":
         out["gutig"] = gutig(network, spec["target"])
     else:
-        out["triplet"] = triplet(network, spec["target"])
+        out["triplet"] = triplet(network, spec["target"], kind=spec["kind"])
     return out
 
 
@@ -642,58 +762,70 @@ def comparison_rows(network, appendix=False):
     """(rule, parameter, paper, part 5 at w*, part 5 at w_info, why) for one network (appendix=True: + calcium)."""
     vs, vi = vanrossum(network, "w_star"), vanrossum(network, "w_info")
     gs, gi = gutig(network, "w_star"), gutig(network, "w_info")
-    ts, ti = triplet(network, "w_star"), triplet(network, "w_info")
+    th, ti, tv = triplet(network, "w_star", kind="hip"), triplet(network, "w_info", kind="hip"), triplet(network, "w_star", kind="vis")
     s = ads()
-    pr = pg_row()
     f = lambda x, fmt="{:.4g}": fmt.format(x) if isinstance(x, (int, float)) else str(x)  # noqa: E731
-    a3s, a3i = np.asarray(ts["a3_plus_us"]), np.asarray(ti["a3_plus_us"])
-    goals = np.asarray(ts["goals_hz"])
     active = active_cells(network)
+    goals = np.asarray(th["goals_hz"])
     k = f"x{K_ADS:g}"
+    bp_p, bp_m = bp_per_pair()
     rows = [
+        ("all rules", "window tau_plus, tau_minus (ms)", f"{TAU_PLUS_MS:g}, {TAU_MINUS_MS:g} (Bi & Poo 2001)",
+         f"{TAU_PLUS_MS:g}, {TAU_MINUS_MS:g}", "same", "Bi & Poo's fit; Pfister & Gerstner's values"),
+        ("all rules", "per pair at w_t: potentiation, depression", f"{100 * bp_p:.3g} %, {100 * bp_m:.3g} % (Bi & Poo)",
+         f"{100 * STDP_P:.4g} %, {100 * STDP_D:.4g} %", "same",
+         f"closest equal-area window to Bi & Poo ({100 * BP_MATCH['p']:.3g} %, {100 * BP_MATCH['d']:.3g} %) x {K_STDP:g}"),
+        ("all rules", "interaction", "vR: restricted; Gütig, P&G: all-to-all", PAIRING.replace("_", "-"), "same",
+         "every pair counts; equilibria independent of the rates (Figure M3)"),
         ("target", "w_target (uS)", "—", f(vs["w_target_us"]), f(vi["w_target_us"]),
          "w*: rate-weighted mean trained weight; w_info: the active cells' mean input in one gamma cycle just fires a cell"),
-        ("van Rossum", "c_d", f(PAPER_VR["c_d"]), f(vs["c_d"]), f(vi["c_d"]), "x10 speed (K_STDP)"),
+        ("van Rossum", "c_d", f(PAPER_VR["c_d"]), f(vs["c_d"]), f(vi["c_d"]), "matched depression per pair (relative)"),
         ("van Rossum", "c_p (uS)", f(PAPER_VR["c_p_us"]), f(vs["c_p_us"]), f(vi["c_p_us"]),
-         "c_d x w_target: fixed point at the target (x10 speed, x w_target / 2.3 nS)"),
+         "matched potentiation per pair at w_t: equilibrium c_p tau+ / (c_d tau-) = w_t"),
         ("van Rossum", "sigma", f(PAPER_VR["sigma"]), "0", "0", "no noise (part 5)"),
-        ("van Rossum", "tau (ms)", f(PAPER_VR["tau_ms"]), f(vs["tau_ms"]), f(vi["tau_ms"]), "same"),
+        ("van Rossum", "tau (ms)", f(PAPER_VR["tau_ms"]), f"{vs['tau_plus_ms']:g}, {vs['tau_minus_ms']:g}", "same", "all rules"),
         ("van Rossum", "w_max (uS)", "none", f(vs["w_max_us"]), f(vi["w_max_us"]), "safety cap 4 x largest trained weight"),
-        ("van Rossum", "pairing", PAPER_VR["pairing"], vs["pairing"], vi["pairing"], "same"),
+        ("van Rossum", "pairing", PAPER_VR["pairing"], vs["pairing"], vi["pairing"], "all rules (same equilibrium, his note)"),
         ("ADS", "tau_a (s)", f(PAPER_ADS["tau_rate_ms"] / 1000), f(s["tau_rate_ms"] / 1000), f(s["tau_rate_ms"] / 1000),
          f"{k} speed (K_ADS)"),
         ("ADS", "beta (/s/Hz)", f(PAPER_ADS["beta"]), f(s["beta"]), f(s["beta"]), k),
         ("ADS", "gamma (/s^2/Hz)", f(PAPER_ADS["gamma"]), f(s["gamma"]), f(s["gamma"]), f"{k}^2"),
         ("ADS", "goal (Hz)", f(PAPER_ADS["goal_hz"]), "each cell's frozen rate", "each cell's frozen rate",
          "holds every cell at its trained activity"),
-        ("Gütig", "alpha", f(PAPER_GUTIG["alpha"]), f(gs["alpha"]), f(gi["alpha"]), "same"),
-        ("Gütig", "tau (ms)", f(PAPER_GUTIG["tau_ms"]), f(gs["tau_ms"]), f(gi["tau_ms"]), "same"),
+        ("Gütig", "alpha_eff (area ratio)", f(PAPER_GUTIG["alpha"]), f(gs["alpha_eff"]), f(gi["alpha_eff"]), "the paper's"),
+        ("Gütig", "alpha (amplitudes)", f(PAPER_GUTIG["alpha"]), f(gs["alpha"]), f(gi["alpha"]), "alpha_eff x tau+ / tau-"),
+        ("Gütig", "tau (ms)", f(PAPER_GUTIG["tau_ms"]), f"{gs['tau_plus_ms']:g}, {gs['tau_minus_ms']:g}", "same", "all rules"),
         ("Gütig", "w_max (uS)", PAPER_GUTIG["w_max"], f(gs["w_max_us"]), f(gi["w_max_us"]), "largest trained weight"),
         ("Gütig", "w_target / w_max", "—", f(gs["w_hat_target"]), f(gi["w_hat_target"]), ""),
-        ("Gütig", "mu", PAPER_GUTIG["mu"], f(gs["mu"]), f(gi["mu"]), "solved: fixed point at the target"),
-        ("Gütig", "lambda", f(PAPER_GUTIG["lam"]), f(gs["lam"]), f(gi["lam"]),
-         "x1: depression per pair at the target = van Rossum's (Figure 5)"),
-        ("Gütig", "pairing", PAPER_GUTIG["pairing"], gs["pairing"], gi["pairing"], "nearest spike, as van Rossum (part 5)"),
-        ("triplet", "source", "Pfister & Gerstner (2006), Table 3", ts["source"], "same", "TRIPLET_DATA, _MODEL, _PAIRING"),
-        ("triplet", "tau_plus, tau_minus (ms)", f"{PG_TAU_PLUS_MS:g}, {PG_TAU_MINUS_MS:g}", "same", "same", "paper (Bi & Poo)"),
-        ("triplet", "tau_x, tau_y (ms)", f"{pr['tau_x_ms'] or '—'}, {pr['tau_y_ms']:g}", f"{ts['tau_x_ms']:g} (unused), {ts['tau_y_ms']:g}"
-         if not ts["a3_minus_us"] else f"{ts['tau_x_ms']:g}, {ts['tau_y_ms']:g}", "same", "paper"),
-        ("triplet", "A2+ (uS)", f(pr["a2_plus"]), f(ts["a2_plus_us"]), f(ti["a2_plus_us"]), "A2- x the paper's A2+ / A2-"),
-        ("triplet", "A3- (uS)", f(pr["a3_minus"]), f(ts["a3_minus_us"]), f(ti["a3_minus_us"]), "A2- x the paper's A3- / A2-"),
-        ("triplet", "A2- (uS)", f(pr["a2_minus"]) + " (w = 1)", f(ts["a2_minus_us"]), f(ti["a2_minus_us"]),
-         f"c_d w_t x {triplet_size_factor(ts['size']):.3g} ({ts['size']}): van Rossum's depression per pair"),
-        ("triplet", "A3+ (uS), median over active cells", f(pr["a3_plus"]) + " (w = 1)", f(float(np.median(a3s[active]))),
-         f(float(np.median(a3i[active]))), "per cell: its input drive does not drift at its goal"),
-        ("triplet", "A3+ / A2-, active cells 10-90 %", f(pr["a3_plus"] / pr["a2_minus"]),
-         f"{np.percentile(a3s[active], 10) / ts['a2_minus_us']:.3g}-{np.percentile(a3s[active], 90) / ts['a2_minus_us']:.3g}",
-         "same", f"balance over each cell's inputs ({ts['balance']}; typical input {ts['pre_hz']:.1f} Hz)"),
-        ("triplet", "goal (Hz), active cells median", "—", f(float(np.median(goals[active]))), "same",
-         f"each cell's frozen rate (ADS's goals), at least {TRIPLET_GOAL_FLOOR_HZ:g} Hz"),
-        ("triplet", "sliding threshold p, tau_r (s)", "p > 1 (Fig. 7: 2); <rate^p> over >= 10 min",
-         f"{ts['slide_p']:g}, {ts['tau_r_ms'] / 1000:g}", "same", "(rate / goal)^p on A2+-, per cell; tau_r: Gjorgjieva et al."),
-        ("triplet", "w_max (uS)", "none", f(ts["w_max_us"]), f(ti["w_max_us"]), "as van Rossum: 4 x largest trained"),
-        ("triplet", "interaction", ts["pairing"].replace("_", "-"), ts["pairing"].replace("_", "-"), "same", "paper (TRIPLET_PAIRING)"),
+        ("Gütig", "mu", PAPER_GUTIG["mu"], f(gs["mu"]), f(gi["mu"]), "solved: equilibrium at the target"),
+        ("Gütig", "lambda", f(PAPER_GUTIG["lam"]), f(gs["lam"]), f(gi["lam"]), "matched depression per pair at w_t"),
+        ("Gütig", "pairing", PAPER_GUTIG["pairing"], gs["pairing"], gi["pairing"], "all rules"),
     ]
+    for name, t, t_info in (("triplet (hip)", th, ti), ("triplet (vis)", tv, None)):
+        fit = TRIPLET_FITS[t["kind"]]
+        pr = pg_row(PAIRING, fit["model"], fit["data"])
+        a3 = np.asarray(t["a3_plus_us"])
+        tau_r = np.asarray(t["tau_r_ms"]) / 1000
+        info = (lambda key, fmt="{:.4g}": f(t_info[key], fmt)) if t_info else (lambda key, fmt=None: "not run")
+        rows += [
+            (name, "source", f"P&G Table {'4' if fit['data'] == 'hippocampal' else '3'}, AA minimal", t["source"], "same", fit["label"]),
+            (name, "tau_y (ms)", f(pr["tau_y_ms"]), f(t["tau_y_ms"]), "same", "paper"),
+            (name, "A2- (uS)", f(pr["a2_minus"]) + " (w = 1)", f(t["a2_minus_us"]), info("a2_minus_us"),
+             "matched depression per pair: STDP_D w_t"),
+            (name, "A2+ (uS)", f(pr["a2_plus"]), f(t["a2_plus_us"]), info("a2_plus_us"), "A2- x the paper's A2+ / A2-"),
+            (name, "A3+ / A2-, active cells median (10-90 %)", f(pr["a3_plus"] / pr["a2_minus"]),
+             f"{np.median(a3[active]) / t['a2_minus_us']:.3g} ({np.percentile(a3[active], 10) / t['a2_minus_us']:.3g}-"
+             f"{np.percentile(a3[active], 90) / t['a2_minus_us']:.3g})", "same ratio" if t_info else "not run",
+             "per cell: no drift at its goal = matched mean window there"),
+            (name, "sliding threshold p", "p > 1 (Fig. 7: 2)", f(t["slide_p"]), "same" if t_info else "not run", "paper"),
+            (name, "tau_r (s), active cells median (10-90 %)", "<rate^p> over >= 10 min",
+             f"{np.median(tau_r[active]):.3g} ({np.percentile(tau_r[active], 10):.3g}-{np.percentile(tau_r[active], 90):.3g})",
+             f"{np.median(np.asarray(t_info['tau_r_ms'])[active]) / 1000:.3g}" if t_info else "not run",
+             f"1 / ({t['slide_gain']:g} kappa_j): stable for rate gains < {t['slide_gain']:g}"),
+            (name, "w_max (uS)", "none", f(t["w_max_us"]), info("w_max_us"), "as van Rossum: 4 x largest trained"),
+        ]
+    rows.append(("triplet", "goal (Hz), active cells median", "—", f(float(np.median(goals[active]))), "same",
+                 f"each cell's frozen rate (ADS's goals), at least {TRIPLET_GOAL_FLOOR_HZ:g} Hz"))
     if appendix:
         ca = calcium(network)["params"]
         cr = calcium(network, "rates")["params"]

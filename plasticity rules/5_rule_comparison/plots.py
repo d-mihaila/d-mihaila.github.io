@@ -49,13 +49,15 @@ STDP = ORDER[:6]
 FAMILIES = (  # the weight-distribution panels: one per rule, its two variants on one axis
     ("vr", "van Rossum, no noise, no ADS", ("vr__w_star", "vr__w_info")),
     ("vr_ads", f"van Rossum, no noise, + ADS ×{P.K_ADS:g}", ("vr_ads__w_star", "vr_ads__w_info")),
-    ("gutig", "Gütig λ×1, nearest spike", ("gutig__w_star", "gutig__w_info")),
+    ("gutig", "Gütig", ("gutig__w_star", "gutig__w_info")),
     ("calcium", "calcium (Graupner–Brunel)", ("calcium_rates", "calcium_fit")),
 )
 RUNS = io.DATA / "runs"
 FIGURES = "findings"  # results/findings/
 SEGMENTS_S = ((0, 50), (50, 100), (100, 150), (150, 200))
-PART7_CONDITION = {"vr__w_star": "vr_no_noise"}  # the run from part 7 (its ADS run was x100: ADS is x10 since 11 Dec 2026)
+PART7_CONDITION = {}  # runs taken from part 7: none since the matching (11 Dec 2026) (every rule in the universal form; run_plasticity.REUSE_PART7)
+# The triplet variants (parameters.RUN: triplet_hip__w_star, triplet_vis__w_star) are not in ORDER yet: add them once
+# their runs exist (style.py has their colours).
 
 BLOCK_S = 1.0  # the record's activity blocks: 5 presentations of 200 ms
 SMOOTH_S = 5.0  # solid lines: the median of every 5 blocks
@@ -189,12 +191,12 @@ def colour_key(M):
     ax.axis("off")
     what = {
         "frozen": "no plasticity: the trained network on the same input (the reference)",
-        "vr__w_star": "van Rossum et al. 2000, nearest spike, no noise, no ADS; fixed point c_p/c_d = w*",
-        "vr__w_info": "the same; fixed point c_p/c_d = w_info",
+        "vr__w_star": "van Rossum et al. 2000, all-to-all, Bi & Poo window, no noise, no ADS; equilibrium w*",
+        "vr__w_info": "the same; equilibrium w_info",
         "vr_ads__w_star": f"the same + activity-dependent scaling per cell, ×{P.K_ADS:g}; fixed point w*",
         "vr_ads__w_info": f"the same + ADS ×{P.K_ADS:g}; fixed point w_info",
-        "gutig__w_star": "Gütig et al. 2003, nearest spike, λ ×1 (matched per pair to vR); fixed point w*",
-        "gutig__w_info": "the same; fixed point w_info",
+        "gutig__w_star": "Gütig et al. 2003, all-to-all, the same window at w* (alpha_eff = 1.05); equilibrium w*",
+        "gutig__w_info": "the same; equilibrium w_info",
         "calcium_rates": "Graupner & Brunel 2012, rate set: the paper's rate behaviour, pair peak scaled to 3 %",
         "calcium_fit": "Graupner & Brunel 2012, pair set: fitted to the one-pair curve (calibration Figure 5)",
     }

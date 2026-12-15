@@ -21,6 +21,11 @@ The test, 50 s each (the first 50-s piece of part 5's machinery, from the traine
   τ = 20 ms (Gütig λ×1 · w*) and the frozen network are part 5's runs: their first 50 s are read from part 5's record
   (the same stream, machinery and first piece).
 
+  Since the matching (11 Dec 2026) part 5's rules run in the universal form (All-to-All, 16.8 / 33.7 ms, the matched window). This
+  test keeps the Gütig rule it ran with on 7 Dec (gutig_7dec: restricted pairing, 20 ms, lambda matched to van Rossum's
+  0.03 per pair), so its saved runs stay valid; its tau = 20 ms reference in part 5's record holds only until the new
+  gutig__w_star runs replace it.
+
 What each outcome would mean:
   - PING stable at every τ, COBA + ADS keeps its accuracy  -> the rate cap is what kept Gütig harmless (b).
   - PING loses accuracy when τ is shorter than the cycle (5 ms: STDP sees mostly the causal pairs just before each
@@ -43,6 +48,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 import time
@@ -81,10 +87,23 @@ def smoke_ads():
                 gamma=P.PAPER_ADS["gamma"] * k**2)
 
 
+def gutig_7dec(network):
+    """Part 5's Gütig λ×1 at w* as it ran on 7 Dec 2026: alpha = 1.05, mu puts the fixed point at w*, lambda makes
+    the depression per pair at w* van Rossum's 0.003 x 10, tau = 20 ms on both sides, restricted pairing."""
+    w_t, w_max = P.w_star(network), P.w_max_trained(network)
+    w_hat, alpha = w_t / w_max, 1.05
+    mu = math.log(alpha) / math.log((1 - w_hat) / w_hat)
+    lam = P.PAPER_VR["c_d"] * P.K_STDP * w_t / (alpha * w_max * w_hat**mu)
+    return dict(lam=lam, lam_factor=1.0, alpha=alpha, mu=mu, tau_ms=TAU_REF, w_max_us=w_max, w_hat_target=w_hat,
+                pairing="restricted", target="w_star", w_target_us=w_t)
+
+
 def params_for(network, variant, match="area"):
-    """Part 5's Gütig λ×1 at w*, with τ_STDP changed (and λ rescaled) or with ADS ×100 added (SMOKE_K_ADS)."""
+    """Part 5's Gütig λ×1 at w* (as on 7 Dec 2026, gutig_7dec), with τ_STDP changed (and λ rescaled) or with ADS ×100
+    added (SMOKE_K_ADS)."""
     base = P.variant_params(network, "gutig__w_star")
-    g = dict(base["gutig"])
+    g = gutig_7dec(network)
+    base = dict(base, gutig=g)
     out = dict(base, variant=variant, gutig=g)
     if variant == "gutig_ads":
         out.update(homeostasis="cell", scaling=smoke_ads(), label=f"Gütig λ×1 · w* + ADS ×{SMOKE_K_ADS:g} (τ 20 ms)")

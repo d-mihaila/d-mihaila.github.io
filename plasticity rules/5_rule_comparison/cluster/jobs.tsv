@@ -1,0 +1,31 @@
+job	network	variant	status	what
+ping__frozen	ping	frozen	check	saved 4 Dec; loaded if its cache key still matches (it did on 15 Dec), else simulated again
+ping__vr__w_star	ping	vr__w_star	rerun	saved 4-6 Dec, before the matching (tau 20 ms, nearest spike / restricted, +-3 % per pair, ADS x100): its parameters changed, so it is simulated again
+ping__vr_ads__w_star	ping	vr_ads__w_star	rerun	saved 4-6 Dec, before the matching (tau 20 ms, nearest spike / restricted, +-3 % per pair, ADS x100): its parameters changed, so it is simulated again
+ping__gutig__w_star	ping	gutig__w_star	rerun	saved 4-6 Dec, before the matching (tau 20 ms, nearest spike / restricted, +-3 % per pair, ADS x100): its parameters changed, so it is simulated again
+ping__triplet_hip__w_star	ping	triplet_hip__w_star	new	the triplet rule is new (11 Dec 2026)
+ping__triplet_vis__w_star	ping	triplet_vis__w_star	new	the triplet rule is new (11 Dec 2026)
+ping__vr__w_info	ping	vr__w_info	rerun	saved 4-6 Dec, before the matching (tau 20 ms, nearest spike / restricted, +-3 % per pair, ADS x100): its parameters changed, so it is simulated again
+ping__vr_ads__w_info	ping	vr_ads__w_info	rerun	saved 4-6 Dec, before the matching (tau 20 ms, nearest spike / restricted, +-3 % per pair, ADS x100): its parameters changed, so it is simulated again
+ping__gutig__w_info	ping	gutig__w_info	rerun	saved 4-6 Dec, before the matching (tau 20 ms, nearest spike / restricted, +-3 % per pair, ADS x100): its parameters changed, so it is simulated again
+ping__triplet_hip__w_info	ping	triplet_hip__w_info	new (optional)	the triplet rule is new (11 Dec 2026)
+coba__frozen	coba	frozen	check	saved 4 Dec; loaded if its cache key still matches (it did on 15 Dec), else simulated again
+coba__vr__w_star	coba	vr__w_star	rerun	saved 4-6 Dec, before the matching (tau 20 ms, nearest spike / restricted, +-3 % per pair, ADS x100): its parameters changed, so it is simulated again
+coba__vr_ads__w_star	coba	vr_ads__w_star	rerun	saved 4-6 Dec, before the matching (tau 20 ms, nearest spike / restricted, +-3 % per pair, ADS x100): its parameters changed, so it is simulated again
+coba__gutig__w_star	coba	gutig__w_star	rerun	saved 4-6 Dec, before the matching (tau 20 ms, nearest spike / restricted, +-3 % per pair, ADS x100): its parameters changed, so it is simulated again
+coba__triplet_hip__w_star	coba	triplet_hip__w_star	new	the triplet rule is new (11 Dec 2026)
+coba__triplet_vis__w_star	coba	triplet_vis__w_star	new	the triplet rule is new (11 Dec 2026)
+coba__vr__w_info	coba	vr__w_info	rerun	saved 4-6 Dec, before the matching (tau 20 ms, nearest spike / restricted, +-3 % per pair, ADS x100): its parameters changed, so it is simulated again
+coba__vr_ads__w_info	coba	vr_ads__w_info	rerun	saved 4-6 Dec, before the matching (tau 20 ms, nearest spike / restricted, +-3 % per pair, ADS x100): its parameters changed, so it is simulated again
+coba__gutig__w_info	coba	gutig__w_info	rerun	saved 4-6 Dec, before the matching (tau 20 ms, nearest spike / restricted, +-3 % per pair, ADS x100): its parameters changed, so it is simulated again
+coba__triplet_hip__w_info	coba	triplet_hip__w_info	new (optional)	the triplet rule is new (11 Dec 2026)
+coba_inh__frozen	coba_inh	frozen	new	COBA + inhibition is new (15 Dec 2026)
+coba_inh__vr__w_star	coba_inh	vr__w_star	new	COBA + inhibition is new (15 Dec 2026)
+coba_inh__vr_ads__w_star	coba_inh	vr_ads__w_star	new	COBA + inhibition is new (15 Dec 2026)
+coba_inh__gutig__w_star	coba_inh	gutig__w_star	new	COBA + inhibition is new (15 Dec 2026)
+coba_inh__triplet_hip__w_star	coba_inh	triplet_hip__w_star	new	COBA + inhibition is new (15 Dec 2026)
+coba_inh__triplet_vis__w_star	coba_inh	triplet_vis__w_star	new	COBA + inhibition is new (15 Dec 2026)
+coba_inh__vr__w_info	coba_inh	vr__w_info	new	COBA + inhibition is new (15 Dec 2026)
+coba_inh__vr_ads__w_info	coba_inh	vr_ads__w_info	new	COBA + inhibition is new (15 Dec 2026)
+coba_inh__gutig__w_info	coba_inh	gutig__w_info	new	COBA + inhibition is new (15 Dec 2026)
+coba_inh__triplet_hip__w_info	coba_inh	triplet_hip__w_info	new (optional)	COBA + inhibition is new (15 Dec 2026)

@@ -14,6 +14,13 @@ exp002-exp007. PING is X -> E <-> I, E -> readout; COBA is X -> E -> readout (it
 E-I weights are zero, so it is authored without I). Only X -> E (``input_to_E``)
 is plastic. dt = 0.1 ms; one presentation = 200 ms = 2000 steps.
 
+COBA + inhibition (15 Dec 2026; ``coba_inh``): exp171's 25-Hz student, the COBA network fine-tuned with artificial,
+PING-calibrated Poisson inhibition: X -> E <- U, E -> readout, U one private input channel per E cell through a frozen
+one-to-one GABA projection (weight 1 uS). Weights from data/5_rule_comparison/networks/coba_inh__rt25hz__seed42.npz
+(5_rule_comparison/networks.unpack_exp171), the protocol of the COBA cell above, refractory timing "legacy_coba" (as
+exp171 trained it). The inhibition of every presentation comes from the trained PING network on the same input
+(common/artificial_inhibition.py). Only X -> E is plastic here too.
+
 Conditions (``CONDITIONS``) and the rule parameters (``rule_parameters``) are
 explained in notebook 3.1.
 """
@@ -34,6 +41,7 @@ import torch
 from snnlab import lang, sim
 from snnlab.plasticity import Plasticity
 
+import artificial_inhibition as ai
 import calcium_rule
 import network_rules as nr
 import plasticity_reference as ref
@@ -43,7 +51,12 @@ FOLDER = HERE.parent  # plasticity rules
 REPO = HERE.parent.parent
 BANK = REPO / ".pingstore" / "runs" / "exp022-r039-compute"
 CELLS = {"ping": "ping__rt25hz__seed42", "coba": "coba__rt25hz__seed42"}
-LABELS = {"ping": "PING", "coba": "COBA"}
+LABELS = {"ping": "PING", "coba": "COBA", "coba_inh": "COBA + inhibition"}
+# COBA + inhibition (exp171's 25-Hz student; 5_rule_comparison/networks.py unpacked it from data/tensors.npz)
+COBA_INH = dict(cell="coba_inh__rt25hz__seed42", protocol_from="coba", refractory_timing="legacy_coba",
+                weights=FOLDER / "data" / "5_rule_comparison" / "networks" / "coba_inh__rt25hz__seed42.npz",
+                teacher_cache=FOLDER / "data" / "5_rule_comparison" / "networks" / "coba_inh_teacher")
+COBA_INH_EVAL_BATCH = 16  # images simulated together in a test (the drive is still made 64 at a time)
 PLASTIC = "input_to_E"
 KEY = PLASTIC + ".weight"
 # Native parameter name -> exp022 checkpoint matrix (stored source-to-target).
@@ -170,7 +183,7 @@ def protocol(conf, diagnostic):
 
 
 def populations(architecture):
-    return ("E", "I") if architecture == "ping" else ("E",)
+    return ("E", "I") if architecture == "ping" else ("E",)  # coba and coba_inh: E only
 
 
 def author_network(proto, spec, name):
@@ -204,6 +217,21 @@ def author_network(proto, spec, name):
         )
 
     connect("input_to_E", drive, pops["E"].excitatory, proto["tau_ampa_ms"])
+    if spec["architecture"] == "coba_inh":
+        # the artificial inhibition: one continuous channel per E cell (u_j[t] in uS, artificial_inhibition.py),
+        # one-to-one onto E's GABA conductance (weight 1 uS, frozen), in the same step: g[t] = a g[t-1] + u[t]
+        inhibition = net.input("inhibition", shape=("time", "batch", proto["n_e"]), signal_type="continuous", unit="1")
+        net.connect(
+            inhibition,
+            pops["E"].inhibitory,
+            name="artificial_to_E",
+            synapse=lang.GABA(tau=spec["tau_gaba_ms"] * lang.ms),
+            weight=lang.Constant(0),
+            initialization_scaling="direct",
+            constraint=lang.NonNegative(),
+            delay=0 * lang.ms,
+            connectivity=lang.OneToOne(),
+        )
     if spec["architecture"] == "ping":
         connect(
             "E_to_I",
@@ -249,6 +277,12 @@ def author_network(proto, spec, name):
             name="mean_class_scores",
         ),
     )
+    # readout spikes per class over the presentation (15 Dec 2026): for the classification confidence; the decision
+    # itself stays the time mean of the pre-reset voltage ("class_scores", exp022's mem-mean readout)
+    net.output(
+        "readout_count",
+        lang.reduce(readout.spikes, operation="sum", over="time", name="readout_counts"),
+    )
     for pop in pops:
         net.output(
             pop + "_count",
@@ -256,7 +290,7 @@ def author_network(proto, spec, name):
                 pops[pop].spikes, operation="sum", over="time", name=pop + "_counts"
             ),
         )
-    return lang.compile(net)
+    return lang.compile(net, refractory_timing=spec.get("refractory_timing", "following_steps"))
 
 
 def write_checkpoint(bundle, parameters, path):
@@ -274,6 +308,7 @@ def write_checkpoint(bundle, parameters, path):
                 raise ValueError(f"Unexpected native parameter orientation: {name}")
             parameter.copy_(value)
     path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)  # 15 Dec 2026: a fresh cache folder (a new mode, a cluster copy)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     torch.save(built.model.state_dict(), tmp)
     os.replace(tmp, path)  # atomic: parallel workers never read a half-written file
@@ -291,6 +326,7 @@ class TrainedNetwork:
     bundle: object
     checkpoint: Path
     pops: tuple = field(default_factory=tuple)
+    inhibition: object = None  # artificial_inhibition.ArtificialInhibition (COBA + inhibition only)
 
     @property
     def label(self):
@@ -306,8 +342,60 @@ class TrainedNetwork:
         return {k: v.numpy().astype(np.float64) for k, v in self.parameters.items()}
 
 
-def load_network(name, scratch):
-    """Load, check and author one network; writes its checkpoint to ``scratch``."""
+def load_coba_inh(scratch, teacher=None):
+    """COBA + inhibition: exp171's student weights, the COBA cell's protocol, the PING teacher.
+
+    teacher: the trained PING network (loaded here if not given). The spec's checkpoint_sha256 is a fingerprint of
+    the weights, the protocol, the refractory timing and the inhibition's method and teacher (it enters every key)."""
+    conf, diagnostic, _, _ = load_cell(CELLS[COBA_INH["protocol_from"]])
+    proto = protocol(conf, diagnostic)
+    path = Path(COBA_INH["weights"])
+    if not path.exists():
+        raise FileNotFoundError(f"{path} is missing: make it with 5_rule_comparison/networks.unpack_exp171()")
+    with np.load(path) as d:
+        arrays = {k: d[k].astype(np.float32) for k in ("input_to_E", "readout_projection", "artificial_to_E")}
+    if arrays["input_to_E"].shape != (proto["n_input"], proto["n_e"]) or arrays["readout_projection"].shape != (
+        proto["n_e"], proto["n_output"]) or arrays["artificial_to_E"].shape != (1, proto["n_e"]):
+        raise ValueError("unexpected COBA + inhibition shapes")
+    if not (arrays["artificial_to_E"] == 1).all():
+        raise ValueError("COBA + inhibition: the artificial -> E weights should all be 1 uS")
+    if teacher is None:
+        teacher = load_network("ping", scratch)
+    inhibition = ai.ArtificialInhibition(teacher, COBA_INH["teacher_cache"])
+    digest = hashlib.sha256()
+    for k in sorted(arrays):
+        digest.update(np.ascontiguousarray(np.clip(arrays[k], 0, None)).tobytes())
+    digest.update(json.dumps(dict(proto=proto, refractory_timing=COBA_INH["refractory_timing"],
+                                  inhibition=inhibition.fingerprint()), sort_keys=True, default=str).encode())
+    spec = dict(
+        cell=COBA_INH["cell"],
+        architecture="coba_inh",
+        tau_gaba_ms=ai.TAU_GABA_MS,
+        rate_ceiling_hz=25.0,
+        refractory_timing=COBA_INH["refractory_timing"],
+        source=f"exp171 25-Hz student ({path.name})",
+        checkpoint_sha256=digest.hexdigest(),  # a fingerprint (see the docstring), not a file's SHA-256
+        teacher=teacher.spec["cell"],
+    )
+    parameters = {
+        "input_to_E.weight": torch.from_numpy(np.clip(arrays["input_to_E"], 0, None)),
+        "readout_projection.weight": torch.from_numpy(np.clip(arrays["readout_projection"], 0, None)),
+        "artificial_to_E.weight": torch.from_numpy(arrays["artificial_to_E"]),
+    }
+    bundle = author_network(proto, spec, "plasticity_rules_coba_inh")
+    scratch = Path(scratch)
+    scratch.mkdir(parents=True, exist_ok=True)
+    checkpoint = write_checkpoint(bundle, parameters, scratch / "coba_inh_trained.pth")
+    return TrainedNetwork(name="coba_inh", spec=spec, proto=proto, parameters=parameters, bundle=bundle,
+                          checkpoint=checkpoint, pops=populations("coba_inh"), inhibition=inhibition)
+
+
+def load_network(name, scratch, teacher=None):
+    """Load, check and author one network; writes its checkpoint to ``scratch``.
+
+    coba_inh: see load_coba_inh (``teacher``: the trained PING network, if already loaded)."""
+    if name == "coba_inh":
+        return load_coba_inh(scratch, teacher)
     conf, diagnostic, spec, weights = load_cell(CELLS[name])
     proto = protocol(conf, diagnostic)
     names = list(MAPPING) if spec["architecture"] == "ping" else list(MAPPING)[:2]
@@ -337,8 +425,21 @@ def load_network(name, scratch):
 # ---------------------------------------------------------------------------
 
 
+MNIST_LOCAL = FOLDER / "data" / "5_rule_comparison" / "mnist" / "mnist_test.npz"
+
+
 def load_mnist():
-    """Official MNIST test set: pixels [10000, 784] in [0, 1], labels [10000]."""
+    """Official MNIST test set: pixels [10000, 784] in [0, 1], labels [10000].
+
+    The local copy (data_io.save_mnist_cache: the uint8 test set) if it exists, else snnlab's loader (which downloads
+    to /tmp/mnist). Both give uint8 / 255 in float32, so the pixels are bit-identical (15 Dec 2026: the local copy
+    first, so a cluster node without internet needs no download)."""
+    if MNIST_LOCAL.exists():
+        with np.load(MNIST_LOCAL) as d:
+            pixels = d["pixels"].astype(np.float32) / 255.0
+            labels = d["labels"].astype(np.int64)
+        if pixels.shape == (10000, 784) and labels.shape == (10000,):
+            return np.ascontiguousarray(pixels), labels
     _, pixels, _, labels = sim.load_dataset(
         "mnist", split=True, evaluation_only=True, evaluation_split="test"
     )
@@ -669,8 +770,13 @@ def run_stream(
     noise_seed=None,
     progress=10,
     label="",
+    index_offset=0,
 ):
     """One continuous trajectory over ``plan`` (no state reset), as in exp007.
+
+    index_offset: the stream position of plan[0] (COBA + inhibition only: which presentation's inhibition to use;
+    the input spikes' offset is set by run_7_steady_state.continued). The inhibition starts from its prehistory at
+    plan[0] (the network starts from rest there) and is carried on after that.
 
     Returns a dict of numpy arrays: E/I spike times and cells, per-cell E counts per
     presentation, readout scores, weight summaries after every presentation,
@@ -700,6 +806,9 @@ def run_stream(
     for index, item in enumerate(plan):
         drive = encode(pixels, item["image"], proto, index)
         digests.append(hashlib.sha256(drive.numpy().tobytes()).hexdigest()[:16])
+        bindings = [sim.DenseArrayBinding("drive", drive)]
+        if net.inhibition is not None:
+            bindings.append(net.inhibition.stream_binding(index + index_offset, fresh=index == 0))
         events = {p: [] for p in pops}
 
         def collect(block, events=events):
@@ -710,7 +819,7 @@ def run_stream(
         result = sim.simulate(
             bundle=net.bundle,
             checkpoint=net.checkpoint,
-            input_bindings=[sim.DenseArrayBinding("drive", drive)],
+            input_bindings=bindings,
             seed=SEED,
             device="cpu",
             performance=performance,
@@ -822,8 +931,13 @@ def cached(path, key, compute, *, rerun=False):
             return {k: data[k] for k in data.files}, True
     result = compute()
     path.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(path, **result)
-    meta.write_text(json.dumps(dict(key=key, saved=time.strftime("%Y-%m-%d %H:%M:%S"))))
+    # atomic (15 Dec 2026): parallel jobs on a cluster may write the same file; a reader never sees half of one
+    tmp = path.with_name(f".{path.stem}.{os.getpid()}.tmp.npz")
+    np.savez_compressed(tmp, **result)
+    os.replace(tmp, path)
+    tmp_meta = meta.with_name(f".{meta.name}.{os.getpid()}.tmp")
+    tmp_meta.write_text(json.dumps(dict(key=key, saved=time.strftime("%Y-%m-%d %H:%M:%S"))))
+    os.replace(tmp_meta, meta)
     return result, False
 
 
@@ -852,11 +966,24 @@ def stream_key(net, plan, condition, params, goals_hz, extra=None):
 
 
 def accuracy(net, w_in, images, labels, scratch, *, batch_size=64, tag="eval"):
+    """Frozen evaluation on fixed test images (exp002's protocol): the predicted class of every image.
+
+    See ``evaluate`` (this is its ``pred``).
+    """
+    return evaluate(net, w_in, images, labels, scratch, batch_size=batch_size, tag=tag)["pred"]
+
+
+def evaluate(net, w_in, images, labels, scratch, *, batch_size=64, tag="eval"):
     """Frozen evaluation on fixed test images (exp002's protocol).
 
-    The same Poisson spikes for every call (one generator seeded with
-    ACCURACY_ENCODER_SEED), so any difference comes from the weights.
-    Returns the predicted class of every image.
+    The weights are ``w_in`` (X -> E) and the trained rest, written to a checkpoint and simulated
+    with no plasticity request: nothing changes during the test. Every image starts from rest.
+    The same Poisson spikes for every call (one generator seeded with ACCURACY_ENCODER_SEED),
+    so any difference comes from the weights.
+
+    Returns pred [N] (argmax of the class scores: the decision), scores [N, 10] (time mean of each
+    readout unit's pre-reset voltage, exp022's mem-mean readout) and readout_counts [N, 10] (each
+    readout unit's spikes over the presentation, for the classification confidence).
     """
     parameters = dict(net.parameters)
     parameters[KEY] = torch.from_numpy(np.ascontiguousarray(w_in, dtype=np.float32))
@@ -864,60 +991,128 @@ def accuracy(net, w_in, images, labels, scratch, *, batch_size=64, tag="eval"):
         net.bundle, parameters, Path(scratch) / f"{net.name}_{tag}_accuracy_weights.pth"
     )
     performance = sim.Performance(**PERFORMANCE)
-    generator = torch.Generator().manual_seed(ACCURACY_ENCODER_SEED)
-    predictions = []
-    for start in range(0, len(labels), batch_size):
-        batch = images[start : start + batch_size]
-        drive = sim.encode_images_poisson(
-            torch.from_numpy(batch),
-            net.proto["steps"],
-            net.proto["dt_ms"],
-            net.proto["input_rate_hz"],
-            generator=generator,
-        )
-        with torch.inference_mode():
-            result = sim.simulate(
-                bundle=net.bundle,
-                checkpoint=path,
-                input_bindings=[sim.DenseArrayBinding("drive", drive)],
-                seed=SEED,
-                device="cpu",
-                performance=performance,
-                diagnostics=False,
-                retain_parameters=False,
-                retain_final_state=False,
-                retain_runtime_state=False,
+
+    def drives():
+        generator = torch.Generator().manual_seed(ACCURACY_ENCODER_SEED)
+        for start in range(0, len(labels), batch_size):
+            batch = images[start : start + batch_size]
+            yield start, len(batch), sim.encode_images_poisson(
+                torch.from_numpy(batch),
+                net.proto["steps"],
+                net.proto["dt_ms"],
+                net.proto["input_rate_hz"],
+                generator=generator,
             )
-        scores = result.outputs["class_scores"].cpu().numpy()
-        if scores.shape != (len(batch), net.proto["n_output"]):
+
+    teacher = None
+    if net.inhibition is not None:  # COBA + inhibition: the PING teacher on the same test spikes (computed once)
+        drives_key = dict(images_sha=hashlib.sha256(np.ascontiguousarray(images, np.float32).tobytes()).hexdigest()[:16],
+                          n=len(labels), batch_size=batch_size, seed=ACCURACY_ENCODER_SEED, steps=net.proto["steps"])
+        teacher = net.inhibition.test_teacher(images, json.dumps(drives_key, sort_keys=True),
+                                              lambda: (d for _, _, d in drives()))
+    predictions, all_scores, all_counts = [], [], []
+    for start, size, drive in drives():
+        chunks = [(0, size)] if teacher is None else [
+            (c, min(c + COBA_INH_EVAL_BATCH, size)) for c in range(0, size, COBA_INH_EVAL_BATCH)]
+        parts = []
+        for c0, c1 in chunks:
+            bindings = [sim.DenseArrayBinding("drive", drive[:, c0:c1].contiguous())]
+            if teacher is not None:
+                values = net.inhibition.test_values(teacher, range(start + c0, start + c1))
+                bindings.append(sim.DenseArrayBinding("inhibition", values))
+            with torch.inference_mode():
+                res = sim.simulate(
+                    bundle=net.bundle,
+                    checkpoint=path,
+                    input_bindings=bindings,
+                    seed=SEED,
+                    device="cpu",
+                    performance=performance,
+                    diagnostics=False,
+                    retain_parameters=False,
+                    retain_final_state=False,
+                    retain_runtime_state=False,
+                )
+            parts.append((res.outputs["class_scores"].cpu().numpy().reshape(c1 - c0, -1),
+                          res.outputs["readout_count"].cpu().numpy().reshape(c1 - c0, -1)))
+        scores = np.concatenate([p[0] for p in parts])
+        if scores.shape != (size, net.proto["n_output"]):
             raise ValueError("Invalid classification scores")
+        counts = np.concatenate([p[1] for p in parts])
+        if counts.shape != scores.shape or (counts < 0).any():
+            raise ValueError("Invalid readout spike counts")
         predictions.append(scores.argmax(axis=1))
-    return np.concatenate(predictions)
+        all_scores.append(scores.astype(np.float32))
+        all_counts.append(np.rint(counts).astype(np.int32))
+    return dict(pred=np.concatenate(predictions), scores=np.concatenate(all_scores),
+                readout_counts=np.concatenate(all_counts))
+
+
+def confidence(scores, readout_counts, labels):
+    """Per test image: the classification confidence measures (NaN where undefined).
+
+    spike_share   readout spikes of the true class / all readout spikes (the robustness measure asked for)
+    score_share   the true class's score / the sum of all scores (the scores decide; they are >= 0 here)
+    score_margin  (true class's score - best other score) / true class's score (> 0: correct, < 0: wrong)
+    """
+    scores = np.asarray(scores, dtype=np.float64)
+    counts = np.asarray(readout_counts, dtype=np.float64)
+    labels = np.asarray(labels)
+    rows = np.arange(len(labels))
+    true_s, true_c = scores[rows, labels], counts[rows, labels]
+    other = scores.copy()
+    other[rows, labels] = -np.inf
+    with np.errstate(divide="ignore", invalid="ignore"):
+        spike_share = np.where(counts.sum(1) > 0, true_c / counts.sum(1), np.nan)
+        score_share = np.where(scores.sum(1) > 0, true_s / scores.sum(1), np.nan)
+        score_margin = np.where(true_s > 0, (true_s - other.max(1)) / true_s, np.nan)
+    return dict(spike_share=spike_share, score_share=score_share, score_margin=score_margin)
 
 
 def accuracy_points(
-    net, result, points, images, labels, scratch, *, trained=None, tag="eval"
+    net, result, points, images, labels, scratch, *, trained=None, tag="eval", full=False
 ):
     """Predictions on the test images after each evaluation point of a stream.
 
+    Each point is tested with the weights frozen as they were at that boundary (the
+    snapshot the plastic stream saved there; ``evaluate``): plasticity is off during the test.
     points: {name: presentation boundary}; the plastic result must hold a weight
-    snapshot at every boundary. Boundary 0 and a frozen result (no snapshots)
-    reuse ``trained``, the trained network's predictions.
+    snapshot at every boundary (a missing one is an error, since 15 Dec 2026; before, the
+    trained predictions were used silently). Boundary 0 and a frozen result (no snapshots
+    at all) reuse ``trained``, the trained network's predictions (full=True: its
+    ``evaluate`` dict).
+
+    full=False: {name: pred}. full=True: also {name + "__scores": [N, 10],
+    name + "__readout_counts": [N, 10]}.
     """
     out = {}
+    plastic = any(k.startswith("w_snapshot_") for k in result)
+
+    def put(name, res):
+        if full:
+            if not isinstance(res, dict):
+                raise ValueError("full=True needs the trained evaluation as a dict (evaluate)")
+            out[name] = res["pred"]
+            out[name + "__scores"] = res["scores"]
+            out[name + "__readout_counts"] = res["readout_counts"]
+        else:
+            out[name] = res["pred"] if isinstance(res, dict) else res
+
     for name, boundary in points.items():
         snapshot = f"w_snapshot_{int(boundary):03d}"
         if boundary == 0 and trained is not None:
-            out[name] = trained  # the trained weights: no need to evaluate again
+            put(name, trained)  # the trained weights: no need to evaluate again
             continue
         if snapshot not in result:
+            if plastic:
+                raise ValueError(f"{tag}: no weight snapshot at presentation {boundary}")
             if trained is None:
                 raise ValueError(f"no weights at {boundary} and no trained predictions")
-            out[name] = trained
+            put(name, trained)
             continue
-        out[name] = accuracy(
+        put(name, evaluate(
             net, result[snapshot], images, labels, scratch, tag=f"{tag}_{boundary}"
-        )
+        ))
     return out
 
 
@@ -1142,3 +1337,6 @@ def accuracy_for(exp, network, condition, result, *, rerun=False):
         exp.out / network / f"accuracy_{condition}.npz", key, compute, rerun=rerun
     )
     return pred
+
+
+ai._ENCODE[0] = encode  # the encoder as defined here (run_7_steady_state.continued replaces trained_networks.encode)

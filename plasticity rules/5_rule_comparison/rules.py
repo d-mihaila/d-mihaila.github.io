@@ -8,27 +8,39 @@ the work: common/network_rules.py (van Rossum, Gütig, ADS) and common/triplet_r
 The calcium rule (Graupner & Brunel), part 5's third rule until 11 Dec 2026, is kept in the appendix at
 the bottom of this file (and of rule_equations.tex); its 200-s runs are done and stay in the records.
 
+THE UNIVERSAL COMPARISON (the matching, 11 Dec 2026; plasticity_matching.ipynb, rule_equations.pdf)
+    Every rule: All-to-All interactions, Bi & Poo's window time constants (tau_plus = 16.8 ms, tau_minus = 33.7 ms),
+    and at its target weight w_t the same per-pair window, Bi & Poo's (2001) per-pair change constrained so that
+    potentiation and depression cancel under uncorrelated firing (parameters.BP_MATCH):
+        Delta w / w_t = +p e^(-Dt / tau_plus)  (Dt > 0),   -d e^(Dt / tau_minus)  (Dt < 0),   p tau_plus = d tau_minus
+    The triplet rule meets it as the mean window at its cell's goal rate (its lone-pair window is depression-dominated
+    and the triplet term makes up the rest). The rules differ only in how the window changes with the weight (van Rossum,
+    Gütig) and with the postsynaptic rate and spike pattern (triplet).
+
 Conventions (as in the networks; dt = 0.1 ms)
-    Delta t = t_post - t_pre, K(Delta t) = exp(-|Delta t| / tau), tau = 20 ms (van Rossum, Gütig).
+    Delta t = t_post - t_pre, K(Delta t) = exp(-Delta t / tau_plus) for Delta t > 0, exp(Delta t / tau_minus) for
+    Delta t < 0 (tau_plus = 16.8 ms, tau_minus = 33.7 ms for every rule since the matching (11 Dec 2026); 20 ms both before).
     A presynaptic spike is its arrival at the synapse (X -> E has no transmission delay).
     Spikes in the same step never pair. Potentiation and depression of one step both use the
     weight at the start of the step. Existing synapses only: a trained zero stays zero, and an
     existing weight never falls below 1e-6 w_max (it is never lost). Weights are clipped to
     [0, w_max].
 
-Pairing: NEAREST SPIKE ("restricted") for van Rossum and Gütig (part 5's choice; part 4 ran Gütig all-to-all). The
-    triplet rule uses Pfister & Gerstner's own interactions, All-to-All (part 5's default) or Nearest-Spike, each with
-    its own fit (parameters.TRIPLET_PAIRING).
-    "restricted" nearest-spike pairing (NEST's stdp_nn_restr_synapse, van Rossum et al. 2000):
-    a post spike pairs only with the latest pre spike before it, and only if that pre spike came
-    after the previous post spike; a pre spike pairs likewise with the latest post spike. So each
-    spike takes part in at most one potentiation and one depression.
+Pairing: ALL-TO-ALL for every rule since the matching (11 Dec 2026) (PAIRING; plasticity_matching.ipynb, Figure M3). Each spike adds 1
+    to its traces, so every pre-post pair counts and the window is exactly what each pair contributes. Van Rossum et al.
+    (2000) note that for Poisson trains this changes only the rate of change, not the equilibrium; Gütig's paper sums
+    all pairs; Pfister & Gerstner found a slight preference for All-to-All. Kept on the bench for comparison:
+    "nearest" (Pfister & Gerstner's Nearest-Spike: each spike resets its trace to 1) and "restricted" (NEST's
+    stdp_nn_restr_synapse, part 5's choice for van Rossum and Gütig until the matching of 11 Dec 2026: a post spike pairs only with the
+    latest pre spike before it, and only if that pre spike came after the previous post spike, and likewise for a pre
+    spike; each spike takes part in at most one potentiation and one depression).
 
 1. van Rossum, Bi & Turrigiano (2000)
     pre before post:   dw = K(Dt) [ c_p      + nu w ]
     post before pre:   dw = K(Dt) [ -c_d w   + nu w ],   nu ~ N(0, sigma^2), a fresh draw per update
-    Potentiation is additive, depression multiplicative: under uncorrelated pairs the weight
-    settles where c_p = c_d w, i.e. at w_target = c_p / c_d. Part 5 runs it without noise.
+    Potentiation is additive, depression multiplicative: under uncorrelated firing (All-to-All) the weight
+    settles where c_p tau_plus = c_d w tau_minus, i.e. at w_target = c_p tau_plus / (c_d tau_minus) (= c_p / c_d
+    for one time constant, the paper's). Part 5 runs it without noise.
     In the shared form below: a_plus = c_p, mu_plus = 0; a_minus = c_d w_max, mu_minus = 1.
 
     + activity-dependent scaling (ADS, his Eq. 3), one sensor per E cell (x10 the paper's speed):
@@ -41,12 +53,14 @@ Pairing: NEAREST SPIKE ("restricted") for van Rossum and Gütig (part 5's choice
     w_hat = w / w_max
     pre before post:   dw =  lambda w_max (1 - w_hat)^mu        K(Dt)
     post before pre:   dw = -lambda w_max alpha w_hat^mu        K(Dt)
-    No noise. Under uncorrelated pairs the weight settles at w_hat* = 1 / (1 + alpha^(1/mu)).
+    No noise. Under uncorrelated firing (All-to-All) the weight settles at w_hat* = 1 / (1 + alpha_eff^(1/mu)), with
+    alpha_eff = alpha tau_minus / tau_plus the ratio of the depression and potentiation AREAS (= alpha for one time
+    constant, the paper's; part 5 keeps the paper's alpha_eff = 1.05).
     In the shared form: a_plus = lambda w_max, a_minus = alpha lambda w_max, mu_plus = mu_minus = mu.
 
 Shared STDP form (snnlab's NonlinearSTDP + van Rossum's noise; network_rules.py):
-    pre before post:   dw = K(Dt) [ a_plus  (1 - w_hat)^mu_plus  + nu w ]
-    post before pre:   dw = K(Dt) [ -a_minus w_hat^mu_minus       + nu w ]
+    pre before post:   dw = e^(-Dt / tau_plus) [ a_plus  (1 - w_hat)^mu_plus  + nu w ]
+    post before pre:   dw = e^(Dt / tau_minus) [ -a_minus w_hat^mu_minus       + nu w ]
 
 3. Triplet STDP: Pfister & Gerstner (2006), the full model (their Eqs. 1-4)
     traces of the pre spikes: r1 (tau_plus = 16.8 ms), r2 (tau_x); of the post spikes: o1 (tau_minus = 33.7 ms), o2 (tau_y)
@@ -59,8 +73,9 @@ Shared STDP form (snnlab's NonlinearSTDP + van Rossum's noise; network_rules.py)
         All-to-All: A2+ = 0, A3+ = 6.5e-3, A2- = 7.1e-3, A3- = 0, tau_y = 114 ms; Nearest-Spike: A3+ = 5e-2, A2- = 8e-3,
         tau_y = 40 ms. The calibration notebook reproduces their fitting errors with this code (Figure 10).
     Sliding threshold (their BCM section: A2+- -> A2+- <nu^p> / rho0^p), per E cell, rho0 = the cell's goal:
-        s_j(t) = (nu_bar_j(t) / nu_goal_j)^p,   tau_r dnu_bar/dt = -nu_bar + sum_spikes delta(t - t_k) (Hz),
-        nu_bar starts at the goal (as ADS's sensor). p = 0 switches it off (s = 1).
+        s_j(t) = (nu_bar_j(t) / nu_goal_j)^p,   tau_r_j dnu_bar/dt = -nu_bar + sum_spikes delta(t - t_k) (Hz),
+        nu_bar starts at the goal (as ADS's sensor). p = 0 switches it off (s = 1). tau_r_j may differ per cell
+        (parameters.triplet_tau_r: fast enough that the rate loop is stable, plasticity_matching.ipynb Figure M7).
     Additive: the change does not depend on w (no fixed point in w; the BCM threshold is a post RATE). Under independent
     Poisson pre (rate rho) and post (rate nu) firing the mean drift is (triplet_rate_terms)
         A2+ s nu E[r1] + A3+ nu E[r1] E[o2] - A2- s rho E[o1] - A3- rho E[o1] E[r2]
@@ -88,9 +103,17 @@ import sys
 import numpy as np
 
 DT_MS = 0.1
-TAU_STDP_MS = 20.0
-PAIRING = "restricted"  # nearest spike: van Rossum and Gütig (the triplet rule: parameters.TRIPLET_PAIRING)
+TAU_PLUS_MS, TAU_MINUS_MS = 16.8, 33.7  # Bi & Poo (2001), Fig. 1: every rule since the matching (11 Dec 2026)
+PAIRING = "all_to_all"  # every rule since the matching (11 Dec 2026) ("restricted" for van Rossum and Gütig before)
+STDP_PAIRINGS = ("all_to_all", "nearest", "restricted")  # the bench; the networks: all_to_all or restricted
 FLOOR_FRACTION = 1e-6
+
+
+def _stdp_taus(p):
+    """(tau_plus, tau_minus) of a parameter dict: tau_plus_ms and tau_minus_ms, or tau_ms for both (before the matching)."""
+    if "tau_plus_ms" in p:
+        return float(p["tau_plus_ms"]), float(p["tau_minus_ms"])
+    return float(p["tau_ms"]), float(p["tau_ms"])
 
 
 # ---------------------------------------------------------------------------
@@ -100,53 +123,93 @@ FLOOR_FRACTION = 1e-6
 
 def vanrossum_stdp(p):
     """Shared STDP form of van Rossum's rule from its parameters
-    (c_p_us, c_d, tau_ms, w_max_us, sigma; parameters.vanrossum)."""
+    (c_p_us, c_d, tau_plus_ms, tau_minus_ms (or tau_ms), w_max_us, sigma; parameters.vanrossum)."""
+    tp, tm = _stdp_taus(p)
     return dict(rule="stdp", a_plus=p["c_p_us"], a_minus=p["c_d"] * p["w_max_us"], mu_plus=0.0, mu_minus=1.0,
-                tau_ms=p["tau_ms"], w_max=p["w_max_us"], sigma=p.get("sigma", 0.0), pairing=p.get("pairing", PAIRING))
+                tau_plus_ms=tp, tau_minus_ms=tm, w_max=p["w_max_us"], sigma=p.get("sigma", 0.0),
+                pairing=p.get("pairing", PAIRING))
 
 
 def gutig_stdp(p, lam_factor=1.0):
-    """Shared STDP form of Gütig's rule (lam, alpha, mu, tau_ms, w_max_us; parameters.gutig)."""
+    """Shared STDP form of Gütig's rule (lam, alpha, mu, tau_plus_ms, tau_minus_ms (or tau_ms), w_max_us;
+    parameters.gutig)."""
     lam = p["lam"] * lam_factor
+    tp, tm = _stdp_taus(p)
     return dict(rule="stdp", a_plus=lam * p["w_max_us"], a_minus=p["alpha"] * lam * p["w_max_us"],
-                mu_plus=p["mu"], mu_minus=p["mu"], tau_ms=p["tau_ms"], w_max=p["w_max_us"], sigma=0.0,
+                mu_plus=p["mu"], mu_minus=p["mu"], tau_plus_ms=tp, tau_minus_ms=tm, w_max=p["w_max_us"], sigma=0.0,
                 pairing=p.get("pairing", PAIRING))
+
+
+def stdp_amplitudes(cfg, w):
+    """(potentiation, depression) amplitude of one pair at Dt -> 0 for weight w (uS; both >= 0)."""
+    w_hat = np.clip(np.asarray(w, dtype=float) / cfg["w_max"], 0, 1)
+    up = cfg["a_plus"] * ((1 - w_hat) ** cfg["mu_plus"] if cfg["mu_plus"] else 1.0)
+    down = cfg["a_minus"] * w_hat ** cfg["mu_minus"]
+    return up, down
 
 
 def stdp_pair_change(cfg, w, dt_ms):
     """Deterministic change (uS) of one isolated pair at weight w; dt = t_post - t_pre.
 
     One pair with nothing before it, so the pairing scheme does not matter; dt = 0 gives 0."""
-    w = np.asarray(w, dtype=float)
     dt_ms = np.asarray(dt_ms, dtype=float)
-    k = np.exp(-np.abs(dt_ms) / cfg["tau_ms"])
-    w_hat = np.clip(w / cfg["w_max"], 0, 1)
-    up = cfg["a_plus"] * ((1 - w_hat) ** cfg["mu_plus"] if cfg["mu_plus"] else 1.0)
-    down = cfg["a_minus"] * w_hat ** cfg["mu_minus"]
-    return np.where(dt_ms > 0, k * up, np.where(dt_ms < 0, -k * down, 0.0))
+    up, down = stdp_amplitudes(cfg, w)
+    k_up = np.exp(-np.abs(dt_ms) / cfg["tau_plus_ms"])
+    k_down = np.exp(-np.abs(dt_ms) / cfg["tau_minus_ms"])
+    return np.where(dt_ms > 0, k_up * up, np.where(dt_ms < 0, -k_down * down, 0.0))
 
 
 def stdp_fixed_point(cfg):
-    """The weight (uS) at which one pre-post and one post-pre pair at the same |Dt| cancel."""
-    if cfg["mu_plus"] == 0 and cfg["mu_minus"] == 1:  # van Rossum: c_p = c_d w
-        return cfg["a_plus"] / cfg["a_minus"] * cfg["w_max"]
-    alpha = cfg["a_minus"] / cfg["a_plus"]
-    return cfg["w_max"] / (1 + alpha ** (1 / cfg["mu_minus"]))
+    """The weight (uS) at which potentiation and depression cancel under uncorrelated Poisson firing with All-to-All
+    pairing: the window's two areas are equal, a_plus f+(w) tau_plus = a_minus f-(w) tau_minus (independent of both
+    rates). With one time constant (tau_plus = tau_minus) it is also where one pre-post and one post-pre pair at the
+    same |Dt| cancel."""
+    tp, tm = cfg["tau_plus_ms"], cfg["tau_minus_ms"]
+    if cfg["mu_plus"] == 0 and cfg["mu_minus"] == 1:  # van Rossum: c_p tau_plus = c_d w tau_minus
+        return cfg["a_plus"] * tp / (cfg["a_minus"] * tm) * cfg["w_max"]
+    alpha_eff = cfg["a_minus"] * tm / (cfg["a_plus"] * tp)
+    return cfg["w_max"] / (1 + alpha_eff ** (1 / cfg["mu_minus"]))
+
+
+def stdp_poisson_drift(cfg, w, pre_hz, post_hz):
+    """Mean drift dw/dt (uS/s) of one synapse at weight w under independent Poisson pre (rate rho) and post (rate nu)
+    firing, for the cfg's pairing (no noise):
+        All-to-All:   rho nu [ A+(w) tau_plus - A-(w) tau_minus ]
+        Nearest-Spike (traces reset to 1): nu A+(w) rho tau_plus / (1 + rho tau_plus) - rho A-(w) nu tau_minus / (1 + nu tau_minus)
+        restricted: as Nearest-Spike, but a pair counts only if no spike of the other cell came between, i.e. the
+            latest pre before a post spike must also be later than the previous post spike:
+            nu A+(w) rho / (rho + nu + 1/tau_plus) - rho A-(w) nu / (rho + nu + 1/tau_minus)
+    Rates in Hz, taus in ms."""
+    up, down = stdp_amplitudes(cfg, w)
+    rho, nu = np.asarray(pre_hz, float) / 1000.0, np.asarray(post_hz, float) / 1000.0  # per ms
+    tp, tm = cfg["tau_plus_ms"], cfg["tau_minus_ms"]
+    if cfg["pairing"] == "all_to_all":
+        e_up, e_down = rho * tp, nu * tm
+    elif cfg["pairing"] == "nearest":
+        e_up, e_down = rho * tp / (1 + rho * tp), nu * tm / (1 + nu * tm)
+    elif cfg["pairing"] == "restricted":
+        e_up, e_down = rho / (rho + nu + 1 / tp), nu / (rho + nu + 1 / tm)
+    else:
+        raise ValueError(f"unknown pairing {cfg['pairing']!r}")
+    return 1000.0 * (nu * up * e_up - rho * down * e_down)  # per ms -> per s
 
 
 def run_stdp(cfg, pre, post, w0, *, rng=None):
     """Either STDP rule on n independent synapses (one pre and one post train per column).
 
     pre, post: bool [steps, n]; w0: scalar or [n] (uS). Event driven (only steps with a spike are
-    visited); restricted (nearest-spike) or all_to_all pairing as cfg['pairing']. Returns dict(w,
+    visited); all_to_all, nearest (traces reset to 1) or restricted pairing as cfg['pairing']. Returns dict(w,
     up, down, noise) with the summed deterministic potentiation (>= 0), depression (<= 0) and noise.
     Same conventions as common/network_rules.py (4_rule_comparison/speed_match.py checks them)."""
     steps, n = pre.shape
     w = np.broadcast_to(np.asarray(w0, float), (n,)).copy()
     present = w > 0
-    tau, w_max = cfg["tau_ms"], cfg["w_max"]
+    tau_p, tau_m, w_max = cfg["tau_plus_ms"], cfg["tau_minus_ms"], cfg["w_max"]
     a_plus, a_minus, mu_p, mu_m, sigma = cfg["a_plus"], cfg["a_minus"], cfg["mu_plus"], cfg["mu_minus"], cfg["sigma"]
+    if cfg["pairing"] not in STDP_PAIRINGS:
+        raise ValueError(f"pairing must be one of {STDP_PAIRINGS}")
     restricted = cfg["pairing"] == "restricted"
+    reset = 0.0 if cfg["pairing"] == "nearest" else 1.0  # Nearest-Spike: a spike sets its trace to 1
     if sigma > 0 and rng is None:
         rng = np.random.default_rng(0)
     floor = FLOOR_FRACTION * w_max
@@ -165,9 +228,9 @@ def run_stdp(cfg, pre, post, w0, *, rng=None):
             if restricted:
                 lag = t - last_pre[q]
                 ok = (last_pre[q] > never) & (lag <= t - last_post[q])
-                amp = np.where(ok, np.exp(-lag * DT_MS / tau), 0.0)
+                amp = np.where(ok, np.exp(-lag * DT_MS / tau_p), 0.0)
             else:
-                amp = pre_trace[q] * np.exp(-(t - pre_seen[q]) * DT_MS / tau)
+                amp = pre_trace[q] * np.exp(-(t - pre_seen[q]) * DT_MS / tau_p)
             wq = w_start[q]
             det = amp * a_plus * (np.clip(1 - wq / w_max, 0, 1) ** mu_p if mu_p else 1.0)
             up[q] += det
@@ -180,9 +243,9 @@ def run_stdp(cfg, pre, post, w0, *, rng=None):
             if restricted:
                 age = t - last_post[r]
                 ok = (last_post[r] > never) & (age <= t - last_pre[r])
-                amp = np.where(ok, np.exp(-age * DT_MS / tau), 0.0)
+                amp = np.where(ok, np.exp(-age * DT_MS / tau_m), 0.0)
             else:
-                amp = post_trace[r] * np.exp(-(t - post_seen[r]) * DT_MS / tau)
+                amp = post_trace[r] * np.exp(-(t - post_seen[r]) * DT_MS / tau_m)
             wr = w_start[r]
             factor = np.clip(wr / w_max, 0, 1)
             det = -amp * a_minus * (factor if mu_m == 1.0 else factor**mu_m)
@@ -202,11 +265,11 @@ def run_stdp(cfg, pre, post, w0, *, rng=None):
         delta = np.where(present[touched], np.maximum(delta, floor - wt), 0.0)
         w[touched] = np.clip(wt + delta, 0.0, w_max)
         if r.size:
-            pre_trace[r] = pre_trace[r] * np.exp(-(t - pre_seen[r]) * DT_MS / tau) + 1.0
+            pre_trace[r] = reset * pre_trace[r] * np.exp(-(t - pre_seen[r]) * DT_MS / tau_p) + 1.0
             pre_seen[r] = t
             last_pre[r] = t
         if q.size:
-            post_trace[q] = post_trace[q] * np.exp(-(t - post_seen[q]) * DT_MS / tau) + 1.0
+            post_trace[q] = reset * post_trace[q] * np.exp(-(t - post_seen[q]) * DT_MS / tau_m) + 1.0
             post_seen[q] = t
             last_post[q] = t
     return dict(w=w, up=up, down=down, noise=noise)
@@ -235,7 +298,7 @@ def triplet_stdp(p):
                 tau_plus=float(p["tau_plus_ms"]), tau_minus=float(p["tau_minus_ms"]),
                 tau_x=float(p.get("tau_x_ms") or 100.0), tau_y=float(p["tau_y_ms"]),
                 w_max=float(p.get("w_max_us", 100.0)), pairing=pairing, slide_p=float(p.get("slide_p", 0.0)),
-                tau_r_ms=float(p.get("tau_r_ms", 5000.0)), goal_hz=np.asarray(p.get("goals_hz", 1.0), float))
+                tau_r_ms=np.asarray(p.get("tau_r_ms", 5000.0), float), goal_hz=np.asarray(p.get("goals_hz", 1.0), float))
 
 
 def triplet_slide(cfg, sensor_hz):
@@ -345,7 +408,8 @@ def run_triplet(cfg, pre, post, w0, *, sensor0_hz=None, record=False):
     a2p, a2m, a3m = cfg["a2_plus"], cfg["a2_minus"], cfg["a3_minus"]
     a3 = np.broadcast_to(cfg["a3_plus"], (n,)).astype(float)
     goal = np.broadcast_to(cfg["goal_hz"], (n,)).astype(float)
-    p_slide, tau_r = cfg["slide_p"], cfg["tau_r_ms"]
+    p_slide = cfg["slide_p"]
+    tau_r = np.broadcast_to(cfg["tau_r_ms"], (n,)).astype(float)  # the sensor's time constant, one value or one per cell
     nearest = cfg["pairing"] == "nearest"
     floor = FLOOR_FRACTION * w_max
     r1, r2, r_seen = np.zeros(n), np.zeros(n), np.zeros(n, np.int64)
@@ -386,7 +450,7 @@ def run_triplet(cfg, pre, post, w0, *, sensor0_hz=None, record=False):
         if q.size:
             o1[q], o2[q] = (1.0, 1.0) if nearest else (o1_now[q] + 1.0, o2_now[q] + 1.0)
             o_seen[q] = t
-            sensor[q] = sensor[q] * np.exp(-(t - sensor_seen[q]) * DT_MS / tau_r) + 1000.0 / tau_r
+            sensor[q] = sensor[q] * np.exp(-(t - sensor_seen[q]) * DT_MS / tau_r[q]) + 1000.0 / tau_r[q]
             sensor_seen[q] = t
         if record:
             trace.append((t, r1[0] if r.size and r[0] == 0 else r1_now[0], r2[0] if r.size and r[0] == 0 else r2_now[0],
@@ -524,12 +588,14 @@ def network_plasticity(params, *, goals_hz=None, seed=0, dt_ms=DT_MS):
         common.update(params["scaling"], homeostasis="cell", goals_hz=[float(g) for g in goals_hz])
     if rule == "vanrossum":
         p = params["vanrossum"]
-        made = nr.vanrossum(c_p_us=p["c_p_us"], c_d=p["c_d"], tau_ms=p["tau_ms"], w_max_us=p["w_max_us"],
+        tp, tm = _stdp_taus(p)
+        made = nr.vanrossum(c_p_us=p["c_p_us"], c_d=p["c_d"], tau_plus_ms=tp, tau_minus_ms=tm, w_max_us=p["w_max_us"],
                             sigma=p["sigma"], pairing=p["pairing"], **common)
     elif rule == "gutig":
         p = params["gutig"]
-        made = nr.gutig(lam=p["lam"], alpha=p["alpha"], mu=p["mu"], tau_ms=p["tau_ms"], w_max_us=p["w_max_us"],
-                        pairing=p["pairing"], **common)
+        tp, tm = _stdp_taus(p)
+        made = nr.gutig(lam=p["lam"], alpha=p["alpha"], mu=p["mu"], tau_plus_ms=tp, tau_minus_ms=tm,
+                        w_max_us=p["w_max_us"], pairing=p["pairing"], **common)
     else:
         raise ValueError(f"unknown rule {rule!r}")
     return Plasticity(rules={"input_to_E": made})

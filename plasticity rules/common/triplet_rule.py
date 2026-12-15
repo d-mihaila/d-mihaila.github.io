@@ -15,8 +15,9 @@ Per synapse i -> j (pre i, post j), Pfister & Gerstner's Eqs. 1-4:
     the latest spike is remembered. Every step reads the traces before its own spikes change them (eps; same-step
     pre and post do not pair). The minimal models have A2+ = 0 (visual cortex) and/or A3- = 0.
     sliding threshold (the paper's BCM section: A2+- -> A2+- <nu^p> / rho0^p), per cell with rho0 = the cell's goal:
-        s_j = (nu_bar_j / goal_j)^p, nu_bar_j <- nu_bar_j exp(-dt / tau_r) + post_j (1000 / tau_r)  [Hz]
+        s_j = (nu_bar_j / goal_j)^p, nu_bar_j <- nu_bar_j exp(-dt / tau_r_j) + post_j (1000 / tau_r_j)  [Hz]
         nu_bar starts at the goal. Step t uses nu_bar decayed to t, before its own post spikes; p = 0: s = 1.
+        tau_r_ms: one value, or one per cell (v3, the matching, 11 Dec 2026; part 5 sets it per cell, parameters.triplet_tau_r).
     A3+_j may differ per cell (parameters.triplet sets it so that each cell's input drive does not drift at its goal
     rate under uncorrelated firing).
 
@@ -31,8 +32,8 @@ import math
 
 import torch
 
-NAME = "daria.triplet_pfister_gerstner/v2"
-STATE_UNITS = {"r1": "1", "r2": "1", "o1": "1", "o2": "1", "rate": "Hz", "goal": "Hz", "a3_plus": "uS"}
+NAME = "daria.triplet_pfister_gerstner/v3"  # v3: tau_r per cell
+STATE_UNITS = {"r1": "1", "r2": "1", "o1": "1", "o2": "1", "rate": "Hz", "goal": "Hz", "a3_plus": "uS", "tau_r": "ms"}
 PAIRINGS = ("all_to_all", "nearest")
 REQUIRED = {
     "a2_plus_us",
@@ -59,9 +60,13 @@ def validate(config):
         raise ValueError(f"{NAME}: missing config {sorted(missing)}")
     if config["pairing"] not in PAIRINGS:
         raise ValueError(f"{NAME}: pairing must be one of {PAIRINGS}")
-    for key in ("tau_plus_ms", "tau_minus_ms", "tau_x_ms", "tau_y_ms", "tau_r_ms", "w_max_us"):
+    for key in ("tau_plus_ms", "tau_minus_ms", "tau_x_ms", "tau_y_ms", "w_max_us"):
         if not config[key] > 0:
             raise ValueError(f"{NAME}: {key} must be positive")
+    tau_r = config["tau_r_ms"]
+    tau_r = tau_r if isinstance(tau_r, (list, tuple)) else [tau_r]
+    if not tau_r or any(not math.isfinite(x) or x <= 0 for x in tau_r):
+        raise ValueError(f"{NAME}: tau_r_ms must be finite and positive")
     for key in ("a2_plus_us", "a2_minus_us", "a3_minus_us", "slide_p", "floor_fraction"):
         if not math.isfinite(config[key]) or config[key] < 0:
             raise ValueError(f"{NAME}: {key} must be finite and nonnegative")
@@ -113,6 +118,7 @@ def initialize(ctx):
         "rate": rate,
         "goal": goal,
         "a3_plus": _per_cell(cfg["a3_plus_us"], n_post, w.dtype, "a3_plus_us"),
+        "tau_r": _per_cell(cfg["tau_r_ms"], n_post, w.dtype, "tau_r_ms"),
     }
 
 
@@ -138,7 +144,8 @@ def step(ctx):
     r2 = state["r2"] * math.exp(-dt_ms / float(cfg["tau_x_ms"]))
     o1 = state["o1"] * math.exp(-dt_ms / float(cfg["tau_minus_ms"]))
     o2 = state["o2"] * math.exp(-dt_ms / float(cfg["tau_y_ms"]))
-    rate = state["rate"] * math.exp(-dt_ms / float(cfg["tau_r_ms"]))  # decayed to now, before this step's spikes
+    tau_r = state["tau_r"]
+    rate = state["rate"] * torch.exp(-dt_ms / tau_r)  # decayed to now, before this step's spikes
     p_slide = float(cfg["slide_p"])
     s = (rate / state["goal"]).pow(p_slide) if p_slide else torch.ones_like(rate)
 
@@ -163,8 +170,8 @@ def step(ctx):
                       o1=torch.where(spiked_post, one_post, o1), o2=torch.where(spiked_post, one_post, o2))
     else:
         traces = dict(r1=r1 + pre, r2=r2 + pre, o1=o1 + post, o2=o2 + post)
-    new_state = dict(traces, rate=rate + post * (1000.0 / float(cfg["tau_r_ms"])), goal=state["goal"],
-                     a3_plus=state["a3_plus"])
+    new_state = dict(traces, rate=rate + post * (1000.0 / tau_r), goal=state["goal"],
+                     a3_plus=state["a3_plus"], tau_r=tau_r)
     return delta, new_state
 
 
@@ -184,7 +191,7 @@ def _config(*, a2_plus_us, a3_plus_us, a2_minus_us, a3_minus_us, tau_plus_ms, ta
     config = dict(a2_plus_us=float(a2_plus_us), a3_plus_us=as_list(a3_plus_us), a2_minus_us=float(a2_minus_us),
                   a3_minus_us=float(a3_minus_us), tau_plus_ms=float(tau_plus_ms), tau_minus_ms=float(tau_minus_ms),
                   tau_x_ms=float(tau_x_ms or 100.0), tau_y_ms=float(tau_y_ms), w_max_us=float(w_max_us),
-                  pairing=str(pairing), slide_p=float(slide_p), tau_r_ms=float(tau_r_ms), goals_hz=as_list(goals_hz),
+                  pairing=str(pairing), slide_p=float(slide_p), tau_r_ms=as_list(tau_r_ms), goals_hz=as_list(goals_hz),
                   existing_only=bool(existing_only), floor_fraction=float(floor_fraction))
     validate(config)
     return config
@@ -195,7 +202,7 @@ def rule(*, a2_plus_us=0.0, a3_plus_us, a2_minus_us, a3_minus_us=0.0, tau_plus_m
          existing_only=True, floor_fraction=1e-6):
     """A CustomPlasticity for one projection (registers the rule if needed).
 
-    a3_plus_us and goals_hz: one value, or one per target cell (lists)."""
+    a3_plus_us, goals_hz and tau_r_ms: one value, or one per target cell (lists)."""
     from snnlab import lang
     from snnlab.plasticity import CustomPlasticity
 
@@ -227,12 +234,13 @@ def test_triplet_rule(pairing="all_to_all", n=24, seconds=3.0, seed=0, dt_ms=0.1
     post = rng.random((steps, n)) < rng.uniform(5, 60, n) * dt_ms / 1000
     pre[100, :], post[100, :] = True, True  # same-step spikes must not pair
     goals = rng.uniform(5, 30, n)
+    tau_r = rng.uniform(200.0, 2000.0, n)  # one per cell
     a3 = rng.uniform(0.5, 3.0, n) * 1e-3
     w0 = rng.uniform(0.02, 0.2, n)
     w0[:2] = 1e-6  # near the floor
     cfg = _config(a2_plus_us=4e-4, a3_plus_us=a3.tolist(), a2_minus_us=1e-3, a3_minus_us=3e-4, tau_plus_ms=16.8,
                   tau_minus_ms=33.7, tau_x_ms=101.0, tau_y_ms=114.0, w_max_us=0.25, pairing=pairing, slide_p=2.0,
-                  tau_r_ms=500.0, goals_hz=goals.tolist(), existing_only=True, floor_fraction=1e-6)
+                  tau_r_ms=tau_r.tolist(), goals_hz=goals.tolist(), existing_only=True, floor_fraction=1e-6)
     w = torch.tensor(np.diag(w0), dtype=torch.float64)
     ctx = SimpleNamespace(weights=w, config=cfg, dt_ms=dt_ms, state=None, pre_spikes=None, post_spikes=None)
     state = initialize(ctx)
@@ -242,6 +250,6 @@ def test_triplet_rule(pairing="all_to_all", n=24, seconds=3.0, seed=0, dt_ms=0.1
         ctx.post_spikes = torch.tensor(post[t][None, :], dtype=torch.float64)
         delta, state = step(ctx)
         w = (w + delta).clamp(0.0, cfg["w_max_us"])
-    bench = rules.run_triplet(rules.triplet_stdp(dict(cfg, a3_plus_us=a3, goals_hz=goals)), pre, post, w0)
+    bench = rules.run_triplet(rules.triplet_stdp(dict(cfg, a3_plus_us=a3, goals_hz=goals, tau_r_ms=tau_r)), pre, post, w0)
     got = torch.diagonal(w).numpy()
     return float(np.abs(got - bench["w"]).max()), float(np.abs(bench["w"] - w0).max())

@@ -308,6 +308,13 @@ def write_checkpoint(bundle, parameters, path):
                 raise ValueError(f"Unexpected native parameter orientation: {name}")
             parameter.copy_(value)
     path = Path(path)
+    # 16 Dec 2026: in a SLURM job, the checkpoint goes to the job's node-local disk. Every job rewrote the same files
+    # in the shared scratch folder, and on the cluster's network filesystem a job reading one while another replaced
+    # it failed with "Stale file handle". The file name is kept (torch.save's content depends on it); cache keys use
+    # the network's pinned fingerprint, never this path. Outside SLURM (the laptop): unchanged.
+    private = (os.environ.get("LOCALSCRATCH") or os.environ.get("TMPDIR")) if os.environ.get("SLURM_JOB_ID") else None
+    if private:
+        path = Path(private) / f"checkpoints_{os.environ['SLURM_JOB_ID']}" / path.name
     path.parent.mkdir(parents=True, exist_ok=True)  # 15 Dec 2026: a fresh cache folder (a new mode, a cluster copy)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     torch.save(built.model.state_dict(), tmp)

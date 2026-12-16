@@ -84,6 +84,7 @@ import os
 import sys
 import time
 import warnings
+import multiprocessing
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
@@ -801,7 +802,9 @@ def main():
         done.add(network)
 
     if jobs:
-        with ProcessPoolExecutor(max_workers=workers) as pool:
+        # 16 Dec 2026: "spawn", as on macOS. Linux's default "fork" copies this process after torch has started
+        # its threads, and the copied worker froze for good on NIC5 (4 s of CPU in 12-17 h).
+        with ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("spawn")) as pool:
             futures = {pool.submit(_job_reuse if (reuse and v in REUSE_PART7) else _job,
                                    (m, net, v, threads, args.rerun, args.until)): (net, v)
                        for m, net, v in jobs}
